@@ -11,7 +11,12 @@ export function TitleBar({ build, ready, running }: TitleBarProps) {
     <header className="fresh-titlebar" data-tauri-drag-region>
       <div className="fresh-brand" data-tauri-drag-region>
         <span className="fresh-brand__mark" aria-hidden="true" data-tauri-drag-region>
-          <img src="/app-icon.png" alt="" draggable={false} data-tauri-drag-region />
+          <svg viewBox="0 0 32 32" aria-hidden="true">
+            <path d="M4.5 8.2c4.1-1.5 7.9-1.1 11.5 1.2v15c-3.6-2.3-7.4-2.7-11.5-1.2Z" fill="#fff8df" stroke="#2f6652" strokeWidth="1.8" strokeLinejoin="round" />
+            <path d="M27.5 8.2c-4.1-1.5-7.9-1.1-11.5 1.2v15c3.6-2.3 7.4-2.7 11.5-1.2Z" fill="#fffdf3" stroke="#2f6652" strokeWidth="1.8" strokeLinejoin="round" />
+            <path d="M16 9.4v15" stroke="#2f6652" strokeWidth="1.8" strokeLinecap="round" />
+            <path d="M20.5 10v8.5l2.6-1.8 2.6 1.8V9.2" fill="#e2b75b" stroke="#987035" strokeWidth="1.1" strokeLinejoin="round" />
+          </svg>
         </span>
         <span className="fresh-brand__name" data-tauri-drag-region>ScarletFolio</span>
         <span className="fresh-brand__sub" data-tauri-drag-region>Cereza's storybook</span>

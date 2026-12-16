@@ -7,7 +7,6 @@ import { Icon } from "./Icon";
 type VisualPage = "menu" | "prepare" | "saves" | "settings" | "mods" | "about";
 
 interface ArtworkCopy {
-  image: string;
   alt: string;
   eyebrow: string;
   title: string[];
@@ -17,52 +16,46 @@ interface ArtworkCopy {
 
 const ARTWORK: Record<VisualPage, ArtworkCopy> = {
   menu: {
-    image: "/official-art/home-cereza-cheshire.webp",
-    alt: "Cereza 与 Cheshire 的官方角色插画",
+    alt: "ScarletFolio 原创绘本风书页装饰",
     eyebrow: "Cereza & Cheshire",
     title: ["把今天，", "翻到新的一页"],
     subtitle: "和迷路的小恶魔一起，去 Avalon Forest 散个步。",
-    credit: "Official illustration · Nintendo / SEGA / PlatinumGames",
+    credit: "Original vector artwork · ScarletFolio",
   },
   prepare: {
-    image: "/official-art/cereza-full.webp",
-    alt: "Cereza 抱着 Cheshire 的官方角色立绘",
+    alt: "ScarletFolio 原创绘本风书页装饰",
     eyebrow: "Ink & shaders",
     title: ["先把书页备好，", "再慢慢走进森林"],
     subtitle: "本机记录过的 Shader 与 Pipeline，会在这里安静地编译、装订成册。",
-    credit: "Official character art · Nintendo / SEGA / PlatinumGames",
+    credit: "Original vector artwork · ScarletFolio",
   },
   saves: {
-    image: "/official-art/saves-blossom.webp",
-    alt: "Cereza 与森林伙伴的官方一周年插画",
+    alt: "ScarletFolio 原创绘本风书页装饰",
     eyebrow: "Bookmarks",
     title: ["把走过的路，", "夹成漂亮的书签"],
     subtitle: "每次落脚都值得记住，也值得留一份安心的备份。",
-    credit: "1st Anniversary Art · PlatinumGames · © Nintendo / SEGA",
+    credit: "Original vector artwork · ScarletFolio",
   },
   settings: {
-    image: "/official-art/settings-story.webp",
-    alt: "Cereza 在森林里读书的官方插画",
+    alt: "ScarletFolio 原创绘本风书页装饰",
     eyebrow: "Reading mood",
     title: ["按你喜欢的方式，", "继续这个故事"],
     subtitle: "轻一点、清楚一点，让画面和节奏都刚好。",
-    credit: "1st Anniversary Art · PlatinumGames · © Nintendo / SEGA",
+    credit: "Original vector artwork · ScarletFolio",
   },
   mods: {
-    image: "/official-art/mods-forest.webp",
-    alt: "Avalon Forest 的官方故事书场景插画",
+    alt: "ScarletFolio 原创绘本风书页装饰",
     eyebrow: "Forest curios",
     title: ["林间还会长出，", "新的小惊喜"],
     subtitle: "主题、贴图与小物件，都可以在这里慢慢整理。",
-    credit: "Official storybook art · Nintendo / SEGA / PlatinumGames",
+    credit: "Original vector artwork · ScarletFolio",
   },
   about: {
-    image: "/official-art/mods-forest.webp",
-    alt: "Avalon Forest 的官方故事书场景插画",
+    alt: "ScarletFolio 原创绘本风书页装饰",
     eyebrow: "About ScarletFolio",
     title: ["这一页，", "写给故事背后的人"],
     subtitle: "一册绘本风的启动器，记录它从哪里来、做了什么，也记住一起装订它的人。",
-    credit: "Official storybook art · Nintendo / SEGA / PlatinumGames",
+    credit: "Original vector artwork · ScarletFolio",
   },
 };
 
@@ -136,7 +129,24 @@ export function PageArtwork({ page, reduceMotion, launching, status, onLaunch }:
             className={`art-visual art-visual--${visualPage}`}
             style={reduceMotion ? undefined : { x: imageX, y: imageY, rotate: imageRotate }}
           >
-            <img src={art.image} alt={art.alt} draggable={false} />
+            <svg viewBox="0 0 420 340" role="presentation" aria-hidden="true">
+              <circle cx="315" cy="91" r="63" fill="#ffe9a8" opacity=".72" />
+              <circle cx="89" cy="86" r="47" fill="#b9dfce" opacity=".52" />
+              <path d="M57 270C104 216 159 180 216 174c58 6 112 42 154 96v32H57Z" fill="#fffaf0" opacity=".74" />
+              <path d="M76 258c49-45 98-67 144-67 47 0 96 22 140 67v44H76Z" fill="#fffdf6" stroke="#447763" strokeWidth="2.4" />
+              <path d="M220 191v111" stroke="#315e4d" strokeWidth="3" strokeLinecap="round" />
+              <path d="M220 192c-42-8-80 5-116 38M220 192c42-8 80 5 116 38" fill="none" stroke="#d7bc7c" strokeWidth="1.6" strokeLinecap="round" />
+              <path d="M123 242c25-15 48-18 70-11M123 260c25-15 48-18 70-11M249 231c23-7 45-3 65 12M249 250c23-7 45-3 65 12" fill="none" stroke="#9bb9a9" strokeWidth="2.2" strokeLinecap="round" />
+              <path d="M245 184v76l19-13 18 12v-77" fill="#e5b95d" stroke="#9d7634" strokeWidth="1.6" strokeLinejoin="round" />
+              <path d="M103 173c8-37 34-57 69-60-2 35-21 60-69 60ZM305 159c-11-34-39-48-73-45 5 33 29 53 73 45Z" fill="#8cc6a6" stroke="#477861" strokeWidth="2" strokeLinejoin="round" />
+              <path d="M110 168c23-16 43-33 59-51M298 156c-23-13-44-27-63-40" fill="none" stroke="#477861" strokeWidth="1.4" strokeLinecap="round" />
+              <g fill="#f3cb6e">
+                <path d="m75 132 4 11 11 4-11 4-4 11-4-11-11-4 11-4Z" />
+                <path d="m349 184 3 8 8 3-8 3-3 8-3-8-8-3 8-3Z" />
+                <circle cx="175" cy="87" r="4" />
+                <circle cx="266" cy="83" r="3" />
+              </g>
+            </svg>
           </motion.figure>
         </motion.div>
       </AnimatePresence>
