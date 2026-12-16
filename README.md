@@ -97,6 +97,14 @@ See [`BUILDING.md`](BUILDING.md) for prerequisites, directory requirements, and 
 
 This repository is a source snapshot and does not include third-party dependencies or toolchains downloaded at build time.
 
+## Contributing
+
+Contributions are welcome. You do not need to be invited as a repository collaborator to help: fork ScarletFolio, make your changes on a branch, and open a Pull Request. Bug reports, compatibility results, documentation improvements, translations, build fixes, tests, and focused code changes are all useful.
+
+For larger features or architectural changes, please open an issue first so the approach and compatibility scope can be discussed. Every contribution must respect the project's source boundaries: do not submit game files, keys, firmware, saves, recompiled modules, caches, official artwork, or private local paths and credentials. By contributing, you agree that your changes can be distributed under GPL-3.0-or-later and that third-party code or assets retain their original licenses and attribution.
+
+Read [`CONTRIBUTING.md`](CONTRIBUTING.md) before opening a Pull Request. Accepted contributions become part of the project's normal GitHub contribution history; listing in the repository sidebar is automatic and depends on actual merged commits.
+
 ## License and attribution
 
 ScarletFolio and its modifications based on ScarletNX are provided under **GPL-3.0-or-later**. See [`LICENSE`](LICENSE) for the full terms. Adapted or ported files retain their original copyright notices and SPDX license identifiers.
