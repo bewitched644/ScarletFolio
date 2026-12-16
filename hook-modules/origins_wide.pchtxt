@@ -1,0 +1,10 @@
+@nsobid-a1ce2940d813acaba84073fdcc103d09caf93ded
+@flag print_values
+@enabled
+
+# Redirect three mid-function sites to the bare RET at main+0x119d2b0.
+# origins_tuning's CPU hook emulates each overwritten instruction and applies
+# the runtime aspect setting before returning to site+4.
+015573f8 EE17F197
+00ffaad0 388A0694
+0100272c 216B0694
