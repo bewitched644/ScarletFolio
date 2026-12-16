@@ -1,52 +1,52 @@
-# 第三方代码与改编说明
+# Third-party code and adaptations
 
-本项目包含或改编了以下开源代码。各文件中的版权声明、SPDX 标识和具体许可证保持不变；本文件只说明主要来源与修改位置。
+This project contains or adapts the open-source code listed below. Copyright notices, SPDX identifiers, and licenses in individual files remain in effect. This document identifies the principal sources and modified locations.
 
 ## ScarletNX
 
-- 项目：<https://github.com/scarletnx/ScarletNX>
-- 许可证：GPL-3.0-or-later
-- 基线提交：`0f247545850ba123ba0e30045d08fa2c74bbc99e`
-- 位置：`ScarletNX/`
-- 许可证：`ScarletNX/LICENSE`
-- 上游完整致谢：`ScarletNX/docs/CREDITS.md`
+- Project: <https://github.com/scarletnx/ScarletNX>
+- License: GPL-3.0-or-later
+- Baseline commit: `0f247545850ba123ba0e30045d08fa2c74bbc99e`
+- Location: `ScarletNX/`
+- License file: `ScarletNX/LICENSE`
+- Full upstream acknowledgements: `ScarletNX/docs/CREDITS.md`
 
-本项目在基线之上保留了 Origins 运行时适配、原生输入与手柄调度、动态提示图层、图形与性能配置、GPU 直读、hook 路由、测试及有关构建配置的修改。修改版对应源码随本仓库一并提供。
+This repository preserves the Origins runtime adaptation, native input and controller scheduling, dynamic prompt layers, graphics and performance configuration, direct GPU reads, hook routing, tests, and related build configuration added on top of the baseline. The complete modified corresponding source is provided with the repository.
 
-ScarletNX 使用的 FFmpeg、SDL3、OpenSSL、SPIRV-Tools、Vulkan-Headers、FSR2、lunasvg、plutovg、zstd、xxHash 等依赖，其版本、许可证和署名以上游 CMake/CPM 配置、源码文件头及 `ScarletNX/docs/CREDITS.md` 为准。本仓库不包含这些依赖的构建缓存或二进制文件。
+Dependencies used by ScarletNX, including FFmpeg, SDL3, OpenSSL, SPIRV-Tools, Vulkan-Headers, FSR2, lunasvg, plutovg, zstd, and xxHash, retain their own versions, licenses, and notices as documented in the upstream CMake/CPM configuration, source-file headers, and `ScarletNX/docs/CREDITS.md`. This repository does not contain their build caches or binaries.
 
 ## Storybook 0.1.6
 
-- 项目：[Zexyen/storybook](https://github.com/Zexyen/storybook)
-- 使用的版本：[`v0.1.6`](https://github.com/Zexyen/storybook/tree/v0.1.6)
-- 许可证：GPL-3.0-or-later（仓库元数据标识为 GPL-3.0；具体文件头中的 `or-later` 声明予以保留）
-- 与本项目的关系：本项目是独立的 ScarletFolio 实现，不是 Storybook 的官方分支。部分具体实现经过修改后直接纳入本项目，另一些功能仅参考其设计、交互或优化思路，没有复制运行时代码。
+- Project: [Zexyen/storybook](https://github.com/Zexyen/storybook)
+- Version used: [`v0.1.6`](https://github.com/Zexyen/storybook/tree/v0.1.6)
+- License: GPL-3.0-or-later (GitHub metadata identifies GPL-3.0; the `or-later` declarations in individual file headers are preserved)
+- Relationship: ScarletFolio is an independent implementation, not an official fork of Storybook. Some specific implementations were modified and incorporated directly; other features only used its design, interaction, or optimization ideas without copying runtime code.
 
-### 直接改编的源码
+### Directly adapted source
 
-以下实现由 Storybook GPL-3.0-or-later 源码改编而来，继续按相同许可证提供：
+The following implementations were adapted from GPL-3.0-or-later source in Storybook and remain available under the same license:
 
-| Storybook 来源 | 本项目中的改编位置 | 修改概要 |
+| Storybook source | Adapted location in this project | Summary of changes |
 |---|---|---|
-| `runtime/prompt_art.h`、`runtime/prompts.h`、`games/storybook/runtime/prompts.c` | `ScarletNX/src/nx/gpu/vk/prompt_art.h`、`prompt_patch.c`、`prompt_patch.h` | 保留 SDF 字形和图集单元格思路；移除 Book runtime/nnpad 依赖；改接 ScarletNX Vulkan 纹理上传、本项目键位和提示样式选择。 |
-| `games/storybook/runtime/game_shim_eh.c`、`runtime/scene_step.h` | `hook-modules/src/origins_tuning.c` | 改编帧时钟、过场步进及宽屏相关 hook，使其编译为 ScarletNX 的独立 hook 模块。 |
+| `runtime/prompt_art.h`, `runtime/prompts.h`, `games/storybook/runtime/prompts.c` | `ScarletNX/src/nx/gpu/vk/prompt_art.h`, `prompt_patch.c`, `prompt_patch.h` | Retains the SDF glyph and atlas-cell approach; removes Book runtime/nnpad dependencies; connects the code to ScarletNX Vulkan texture uploads, this project's bindings, and prompt-style selection. |
+| `games/storybook/runtime/game_shim_eh.c`, `runtime/scene_step.h` | `hook-modules/src/origins_tuning.c` | Adapts the frame clock, cutscene stepping, and widescreen hooks so they build as a standalone ScarletNX hook module. |
 
-这些文件继续按 GPL-3.0-or-later 提供，并保留相应 SPDX 声明。Storybook 的运行时、生成代码、游戏资源和编译产物未包含在本仓库中。
+These files remain available under GPL-3.0-or-later and retain their SPDX declarations. Storybook's runtime, generated code, game assets, and compiled output are not included in this repository.
 
-### 功能与设计参考
+### Feature and design references
 
-开发过程中还参考了 Storybook 在按键布局、输入与手柄处理、画面和性能选项、Shader/Pipeline 预热、存档交互、诊断界面及性能验证方法上的公开实现和实测经验。对于这些部分，本项目重新实现或只在独立架构中吸收设计思路，没有复制 Storybook 的运行时、重编译架构、生成代码或游戏资源。
+Development also referenced Storybook's public implementations and testing experience involving control layouts, input and controller handling, graphics and performance options, Shader/Pipeline warm-up, save interactions, diagnostic interfaces, and performance validation. Those areas were reimplemented for this project or informed by design ideas within an independent architecture. No Storybook runtime, recompilation architecture, generated code, or game assets were copied.
 
-Storybook 的版权归其作者和贡献者所有。此处注明来源不代表本项目的修改得到 Storybook 官方认可或背书；各来源文件的许可证与版权声明仍然有效。
+Storybook is copyright its authors and contributors. Identifying the project as a source does not imply that Storybook endorses or approves these modifications. The licenses and copyright notices of individual source files remain in effect.
 
-## 启动器与桥接器
+## Launcher and bridge
 
-- `launcher/`：ScarletFolio 的 Tauri 2、React 19、TypeScript、Vite、Motion 与 Zustand 源码。JavaScript/Rust 依赖不随仓库提交；安装后适用各依赖自己的许可证。
-- `input-bridge/`：本项目独立的 C# 键鼠桥接实现，不包含 Storybook 的二进制、runtime 或生成代码。
-- `hook-modules/` 与 `config/`：本项目新增或按 GPL 改编的运行时 hook、补丁与默认输入配置。
+- `launcher/`: ScarletFolio source built with Tauri 2, React 19, TypeScript, Vite, Motion, and Zustand. JavaScript and Rust dependencies are not committed; their respective licenses apply after installation.
+- `input-bridge/`: This project's independent C# keyboard and mouse bridge implementation. It contains no Storybook binary, runtime, or generated code.
+- `hook-modules/` and `config/`: Runtime hooks newly written or adapted under GPL, along with the default input configuration.
 
-## 游戏与第三方素材
+## Game and third-party assets
 
-本项目不包含《Bayonetta Origins: Cereza and the Lost Demon》的游戏本体、密钥、固件、解包数据、重编译结果或缓存，也不包含开发机使用的官方插画、应用图标、截图和录屏。
+This project does not contain the *Bayonetta Origins: Cereza and the Lost Demon* game, keys, firmware, extracted data, recompiled output, or caches. It also excludes official illustrations, application icons, screenshots, and recordings used on the development machine.
 
-相关游戏、角色、商标和官方素材归其各自权利人所有。源码许可证只适用于项目贡献者有权许可的代码，不授予任何游戏内容或未随仓库分发的第三方素材的使用权。
+Game titles, characters, trademarks, and official assets belong to their respective rights holders. The source license applies only to code that the project contributors have the right to license. It grants no rights to game content or third-party assets that are not distributed with the repository.
