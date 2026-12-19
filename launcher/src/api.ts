@@ -275,6 +275,21 @@ export async function fetchStatus(): Promise<LauncherStatus> {
   return invoke<LauncherStatus>("get_status");
 }
 
+export async function fetchSystemLanguages(): Promise<string[]> {
+  if (!inTauri()) {
+    const previewOverride = new URLSearchParams(window.location.search).get("systemLang");
+    if (previewOverride) return previewOverride.split(",").map((value) => value.trim()).filter(Boolean);
+  } else {
+    try {
+      const nativeLanguages = await invoke<string[]>("get_system_languages");
+      if (nativeLanguages.length) return nativeLanguages;
+    } catch {
+      // Fall through to the WebView language list if the native locale query is unavailable.
+    }
+  }
+  return [...(navigator.languages?.length ? navigator.languages : [navigator.language])];
+}
+
 export async function fetchSaves(): Promise<SaveSnapshot> {
   if (!inTauri()) return mockSaves;
   return invoke<SaveSnapshot>("list_saves");
@@ -314,14 +329,14 @@ export async function fetchSetupStatus(): Promise<SetupStatus> {
   return invoke<SetupStatus>("get_setup_status");
 }
 
-export async function pickSetupPath(kind: "game-file" | "game-folder" | "keys-file"): Promise<string> {
+export async function pickSetupPath(kind: "game-file" | "game-folder" | "keys-file", language: "zh" | "en" = "zh"): Promise<string> {
   if (!inTauri()) {
     await new Promise((resolve) => window.setTimeout(resolve, 180));
     if (kind === "keys-file") return "D:\\Games\\prod.keys";
     if (kind === "game-folder") return "D:\\Games\\Bayonetta Origins";
     return "D:\\Games\\Bayonetta Origins.xci";
   }
-  return invoke<string>("pick_setup_path", { kind });
+  return invoke<string>("pick_setup_path", { kind, language });
 }
 
 export async function startSetupBuild(source: string, keys: string): Promise<string> {

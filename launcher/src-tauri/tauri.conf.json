@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "ScarletFolio Launcher",
-  "version": "0.5.4",
+  "version": "0.6.1",
   "identifier": "com.scarletfolio.launcher",
   "build": {
     "beforeDevCommand": "pnpm dev --host 127.0.0.1 --port 1420",

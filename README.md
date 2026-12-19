@@ -10,6 +10,8 @@ This repository contains source code, build configuration, and licenses only. Ga
 
 The [`v0.5.4-r1` public runtime](https://github.com/bewitched644/ScarletFolio/releases/tag/v0.5.4-r1) provides Windows x64 prebuilt programs, corresponding source code, a per-file checksum manifest, and a SHA-256 checksum for the ZIP archive. It contains only original vector artwork and a generic icon that can be publicly redistributed. It does not contain the game, keys, recompiled output, or user caches. See the Release notes for the full contents and launch instructions.
 
+The repository's `main` branch contains newer launcher source, currently version `0.6.1`. The linked prebuilt runtime remains the latest publicly packaged binary release; rebuild from source with [`BUILDING.md`](BUILDING.md) to use the newer launcher features.
+
 ## Project name
 
 **ScarletFolio** is the project's public name. The launcher, window title, application identifier, and documentation all use this brand consistently. The project builds on ScarletNX's Switch/NX runtime and adds features driven by the practical needs of running this game.
@@ -19,6 +21,8 @@ The [`v0.5.4-r1` public runtime](https://github.com/bewitched644/ScarletFolio/re
 ### Unified picture-book launcher
 
 - A Windows desktop launcher built with **Tauri 2, React 19, TypeScript, and Vite**.
+- A complete Simplified Chinese / English interface with a persistent title-bar switch and matching language options in Settings, covering menus, first-run setup, warm-up, saves, prompts, input capture, notifications, and known backend messages.
+- A one-time, non-blocking system-language suggestion: Windows preferred UI languages are read natively, and when the first supported language (Chinese or English) differs from the current interface, the launcher offers a switch once without forcing it. Accepting switches; keeping, ignoring, refreshing, or restarting never repeats the hint, and manual choices are never overridden.
 - Entries for page warm-up, save bookmarks, storybook settings, forest curios, and the project afterword.
 - Launch profiles for both the project's self-maintained ScarletNX `main` build and the official `nightly` build.
 - Project-root discovery through an environment variable, a directory marker, or upward traversal, so no drive letter is hard-coded.

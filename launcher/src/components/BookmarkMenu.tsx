@@ -20,7 +20,9 @@ import {
   type SaveFileInfo,
   type WindowSize,
 } from "../api";
+import { normalizeLanguage } from "../i18n";
 import { useLauncherStore, type MenuId } from "../store/launcher";
+import { useCopy, useLanguage } from "../useCopy";
 import { Icon } from "./Icon";
 import { InputBindingsPanel } from "./InputBindingsPanel";
 
@@ -29,23 +31,22 @@ type IconName = ComponentProps<typeof Icon>["name"];
 interface MenuEntry {
   id: MenuId;
   no: string;
-  zh: string;
-  en: string;
-  note: string;
   icon: IconName;
 }
 
 const MENU: MenuEntry[] = [
-  { id: "continue", no: "01", zh: "继续故事", en: "Continue", note: "和 Cheshire 一起出发", icon: "play" },
-  { id: "prepare", no: "02", zh: "书页预热", en: "Shader atelier", note: "把 Shader 提前编译成册", icon: "quill" },
-  { id: "saves", no: "03", zh: "书签存档", en: "Bookmarks", note: "查看 0 / 1 双缓冲", icon: "bookmark" },
-  { id: "settings", no: "04", zh: "绘本设置", en: "Reading mood", note: "画质、节奏与动态效果", icon: "settings" },
-  { id: "mods", no: "05", zh: "林间小物", en: "Forest curios", note: "等待新灵感长出来", icon: "leaf" },
-  { id: "about", no: "06", zh: "卷末手记", en: "Afterword", note: "书后的项目小记与作者名片", icon: "about" },
-  { id: "exit", no: "07", zh: "合上故事", en: "Close book", note: "挥挥手，下次再见", icon: "close" },
+  { id: "continue", no: "01", icon: "play" },
+  { id: "prepare", no: "02", icon: "quill" },
+  { id: "saves", no: "03", icon: "bookmark" },
+  { id: "settings", no: "04", icon: "settings" },
+  { id: "mods", no: "05", icon: "leaf" },
+  { id: "about", no: "06", icon: "about" },
+  { id: "exit", no: "07", icon: "close" },
 ];
 
 export function BookmarkMenu() {
+  const copy = useCopy();
+  const language = useLanguage();
   const page = useLauncherStore((s) => s.page);
   const activeMenu = useLauncherStore((s) => s.activeMenu);
   const setActiveMenu = useLauncherStore((s) => s.setActiveMenu);
@@ -81,7 +82,7 @@ export function BookmarkMenu() {
         break;
       case "exit":
         if ("__TAURI_INTERNALS__" in window) void windowControls.close();
-        else setNotice("浏览器预览：已请求合上故事");
+        else setNotice(copy.store.previewExit);
         break;
     }
   };
@@ -113,7 +114,7 @@ export function BookmarkMenu() {
   }, [page, setActiveMenu, setPage]);
 
   return (
-    <aside className="nav-panel" aria-label="启动器菜单">
+    <aside className="nav-panel" aria-label={copy.menu.panelAria}>
       <AnimatePresence mode="wait" initial={false}>
         {page === "menu" ? (
           <motion.div
@@ -126,12 +127,13 @@ export function BookmarkMenu() {
           >
             <header className="nav-heading">
               <span>Storybook menu</span>
-              <h2>今天读哪一页？</h2>
+              <h2>{copy.menu.heading}</h2>
             </header>
 
-            <div className="fresh-menu" ref={menuRef} role="menu" aria-label="故事书签">
+            <div className="fresh-menu" ref={menuRef} role="menu" aria-label={copy.menu.listAria}>
               {MENU.map((item, index) => {
                 const active = item.id === activeMenu;
+                const itemCopy = copy.menu.items[item.id];
                 return (
                   <motion.button
                     key={item.id}
@@ -157,8 +159,8 @@ export function BookmarkMenu() {
                       <Icon name={item.icon} size={18} />
                     </span>
                     <span className="fresh-menu-item__copy">
-                      <b>{item.zh}</b>
-                      <small>{active ? item.note : item.en}</small>
+                      <b>{itemCopy.label}</b>
+                      <small>{active ? itemCopy.note : itemCopy.aside}</small>
                     </span>
                     <span className="fresh-menu-item__meta">
                       <em>{item.no}</em>
@@ -174,7 +176,7 @@ export function BookmarkMenu() {
                 <i className={`fresh-dot ${launchState === "running" ? "is-running" : ""}`} />
                 ScarletNX {launchState === "running" ? "running" : "ready"}
               </span>
-              <span>v0.5.4 · ScarletFolio</span>
+              <span>v0.6.1 · ScarletFolio</span>
             </footer>
           </motion.div>
         ) : (
@@ -201,16 +203,10 @@ export function BookmarkMenu() {
 function SubPageHeader({ page }: { page: string }) {
   const setPage = useLauncherStore((s) => s.setPage);
   const setActiveMenu = useLauncherStore((s) => s.setActiveMenu);
-  const copy =
-    page === "saves"
-      ? ["Bookmarks & saves", "书签存档"]
-      : page === "settings"
-        ? ["Reading mood", "绘本设置"]
-        : page === "prepare"
-          ? ["Ink & shaders", "书页预热"]
-          : page === "mods"
-            ? ["Forest curios", "林间小物"]
-            : ["Afterword", "卷末手记"];
+  const copy = useCopy();
+  const localized = page === "saves" || page === "settings" || page === "prepare" || page === "mods"
+    ? copy.subpages[page]
+    : copy.subpages.about;
 
   return (
     <header className="subpage-header">
@@ -222,39 +218,22 @@ function SubPageHeader({ page }: { page: string }) {
           setActiveMenu("continue");
         }}
       >
-        <Icon name="back" size={15} /> 返回
+        <Icon name="back" size={15} /> {copy.common.back}
       </button>
       <div>
-        <span>{copy[0]}</span>
-        <h2>{copy[1]}</h2>
+        <span>{localized.eyebrow}</span>
+        <h2>{localized.title}</h2>
       </div>
     </header>
   );
 }
-
-const PREPARE_STEPS = [
-  { id: "reading", zh: "翻阅记录", en: "Read" },
-  { id: "translating", zh: "翻译着色器", en: "Translate" },
-  { id: "compiling", zh: "编译管线", en: "Compile" },
-  { id: "recording", zh: "装订缓存", en: "Bind" },
-] as const;
-
-const PREPARE_PHASE_LABEL: Record<string, string> = {
-  idle: "书页还没开始装订",
-  starting: "正在点亮墨水瓶…",
-  reading: "正在翻阅本机记录",
-  translating: "正在把着色器译成画稿",
-  compiling: "正在编译图形管线",
-  recording: "正在把结果装订成册",
-  ready: "这一册已经准备好了",
-  interrupted: "上一次准备没有做完",
-};
 
 function formatMegabytes(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
 function PreparePage({ reduceMotion }: { reduceMotion: boolean }) {
+  const text = useCopy().prepare;
   const status = useLauncherStore((s) => s.prepareStatus);
   const busy = useLauncherStore((s) => s.prepareBusy);
   const gameRunning = useLauncherStore((s) => Boolean(s.status?.gameRunning) || s.launchState === "running");
@@ -308,7 +287,7 @@ function PreparePage({ reduceMotion }: { reduceMotion: boolean }) {
     <div className="prepare-layout">
       <p className="soft-note prepare-note">
         <Icon name="quill" size={15} />
-        <span>准备的是本机已经记录过的 Shader 与 Pipeline。第一次遇到全新场景时，仍会增量补充。</span>
+        <span>{text.note}</span>
       </p>
 
       <motion.section
@@ -317,10 +296,10 @@ function PreparePage({ reduceMotion }: { reduceMotion: boolean }) {
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: reduceMotion ? 0 : 0.24 }}
       >
-        <div className="prepare-ring" style={ringStyle} aria-label={`准备进度 ${percent}%`}>
+        <div className="prepare-ring" style={ringStyle} aria-label={text.progressAria(percent)}>
           <div className="prepare-ring__inner">
             <b>{percent}%</b>
-            <span>{ready ? "READY" : running ? "INKING" : "WAITING"}</span>
+            <span>{ready ? text.ringReady : running ? text.ringRunning : text.ringIdle}</span>
           </div>
           <i className="prepare-ring__leaf prepare-ring__leaf--one" />
           <i className="prepare-ring__leaf prepare-ring__leaf--two" />
@@ -328,13 +307,13 @@ function PreparePage({ reduceMotion }: { reduceMotion: boolean }) {
 
         <div className="prepare-card__copy">
           <span>Shader atelier · main</span>
-          <h3>{PREPARE_PHASE_LABEL[phase] ?? "正在整理书页"}</h3>
+          <h3>{text.phases[phase as keyof typeof text.phases] ?? text.phases.fallback}</h3>
           <p>
             {ready
-              ? `已装订 ${status?.pipelinesMade ?? 0} 条管线，用时 ${status?.elapsedMs ?? 0} ms。`
+              ? text.readySummary(status?.pipelinesMade ?? 0, status?.elapsedMs ?? 0)
               : running
-                ? `已编译 ${status?.pipelinesMade ?? 0} / ${status?.pipelinesTotal ?? 0} 条管线`
-                : "点击“开始准备”，让 ScarletNX 只完成缓存准备，不启动游戏。"}
+                ? text.runningSummary(status?.pipelinesMade ?? 0, status?.pipelinesTotal ?? 0)
+                : text.idleSummary}
           </p>
           <div className="prepare-meter" aria-hidden="true">
             <motion.span
@@ -346,15 +325,15 @@ function PreparePage({ reduceMotion }: { reduceMotion: boolean }) {
         </div>
       </motion.section>
 
-      <div className="prepare-steps" aria-label="准备阶段">
-        {PREPARE_STEPS.map((step, index) => {
+      <div className="prepare-steps" aria-label={text.stagesAria}>
+        {text.steps.map((step, index) => {
           const done = ready || index < activeStep;
           const active = !ready && index === activeStep && (running || phase === "interrupted");
           return (
-            <div key={step.id} className={`prepare-step ${done ? "is-done" : ""} ${active ? "is-active" : ""}`}>
+            <div key={step.label} className={`prepare-step ${done ? "is-done" : ""} ${active ? "is-active" : ""}`}>
               <span className="prepare-step__seed">{done ? "✓" : index + 1}</span>
-              <b>{step.zh}</b>
-              <small>{step.en}</small>
+              <b>{step.label}</b>
+              <small>{step.sub}</small>
             </div>
           );
         })}
@@ -362,27 +341,27 @@ function PreparePage({ reduceMotion }: { reduceMotion: boolean }) {
 
       <div className="prepare-stats">
         <div>
-          <span>已缓存着色器</span>
+          <span>{text.stats.shaders}</span>
           <b>{status?.shaders ?? 0}</b>
-          <small>从本机历史记录恢复</small>
+          <small>{text.stats.shadersSub}</small>
         </div>
         <div>
-          <span>图形管线</span>
+          <span>{text.stats.pipelines}</span>
           <b>
             {status?.pipelinesMade ?? 0}
             <em> / {status?.pipelinesTotal ?? 0}</em>
           </b>
-          <small>本次完成 / 待准备总数</small>
+          <small>{text.stats.pipelinesSub}</small>
         </div>
         <div>
-          <span>缓存书匣</span>
+          <span>{text.stats.cache}</span>
           <b>{formatMegabytes(status?.cacheBytes ?? 0)}</b>
-          <small>不清理已有场景记录</small>
+          <small>{text.stats.cacheSub}</small>
         </div>
       </div>
 
       {phase === "interrupted" && (
-        <p className="prepare-warning">上次准备被中断，已完成的结果仍在缓存中；可以继续重新准备。</p>
+        <p className="prepare-warning">{text.interrupted}</p>
       )}
 
       <div className="prepare-actions">
@@ -393,15 +372,15 @@ function PreparePage({ reduceMotion }: { reduceMotion: boolean }) {
           onClick={() => void startPrepare()}
         >
           <Icon name={running ? "refresh" : "quill"} size={15} />
-          {running ? "正在准备…" : ready ? "重新准备" : "开始准备"}
+          {running ? text.preparing : ready ? text.reprepare : text.start}
         </button>
         <button type="button" className="prepare-secondary" disabled={!status?.cacheDir || openingCache} onClick={() => void openCache()}>
           <Icon name="folder" size={15} />
-          打开缓存
+          {text.openCache}
         </button>
         {running && (
           <button type="button" className="prepare-cancel" onClick={() => void cancelPrepare()}>
-            停止
+            {text.stop}
           </button>
         )}
       </div>
@@ -410,6 +389,8 @@ function PreparePage({ reduceMotion }: { reduceMotion: boolean }) {
 }
 
 function SavesPage({ reduceMotion }: { reduceMotion: boolean }) {
+  const copy = useCopy();
+  const text = copy.saves;
   const saves = useLauncherStore((s) => s.saves);
   const saveBusy = useLauncherStore((s) => s.saveBusy);
   const makeBackup = useLauncherStore((s) => s.makeBackup);
@@ -430,14 +411,14 @@ function SavesPage({ reduceMotion }: { reduceMotion: boolean }) {
       <div className="subpage-scroll saves-scroll">
         <p className="soft-note">
           <Icon name="bookmark" size={15} />
-          <span>ScarletNX 用 0 保存上次提交，用 1 保存当前进度。</span>
+          <span>{text.note}</span>
         </p>
         <div className="save-stack">
           {groups.length === 0 ? (
             <div className="empty-card">
               <Icon name="leaf" size={24} />
-              <b>还没找到书签</b>
-              <span>点击“刷新”再检查一次 ScarletNX 存档目录。</span>
+              <b>{text.emptyTitle}</b>
+              <span>{text.emptyText}</span>
             </div>
           ) : (
             groups.map(([slot, files], index) => {
@@ -454,8 +435,8 @@ function SavesPage({ reduceMotion }: { reduceMotion: boolean }) {
                 >
                   <span className="save-card__head">
                     <i>{slot}</i>
-                    <b>{slot === "0" ? "上一次提交" : "当前工作副本"}</b>
-                    <small>{files.length} 个文件</small>
+                    <b>{slot === "0" ? text.lastCommit : text.workingCopy}</b>
+                    <small>{text.fileCount(files.length)}</small>
                   </span>
                   {files.map((file, fileIndex) => (
                     <span className="save-file" key={`${slot}-${file.file}`}>
@@ -472,13 +453,13 @@ function SavesPage({ reduceMotion }: { reduceMotion: boolean }) {
       </div>
       <div className="save-actions">
         <button type="button" className="pill-btn pill-btn--primary" disabled={saveBusy} onClick={() => void makeBackup()}>
-          <Icon name="shield" size={15} /> {saveBusy ? "备份中…" : "备份"}
+          <Icon name="shield" size={15} /> {saveBusy ? text.backingUp : text.backup}
         </button>
         <button type="button" className="pill-btn" onClick={() => void refreshSaves()}>
-          <Icon name="refresh" size={15} /> 刷新
+          <Icon name="refresh" size={15} /> {copy.common.retry}
         </button>
         <button type="button" className="pill-btn" onClick={() => saves && void openPath(saves.path)}>
-          <Icon name="folder" size={15} /> 打开
+          <Icon name="folder" size={15} /> {copy.common.open}
         </button>
       </div>
     </div>
@@ -529,13 +510,12 @@ const RENDER_SCALES: { value: RenderScale; label: string }[] = [
   { value: 3, label: "2700p · 3.0×" },
 ];
 
-const FRAME_PACINGS: { value: FramePacing; label: string }[] = [
-  { value: 0, label: "定时" },
-  { value: 1, label: "显示" },
-  { value: 2, label: "等待" },
-];
+const FRAME_PACING_VALUES: FramePacing[] = [0, 1, 2];
 
 function SettingsPage({ reduceMotion }: { reduceMotion: boolean }) {
+  const language = useLanguage();
+  const copy = useCopy();
+  const text = copy.settings;
   const settings = useLauncherStore((s) => s.settings);
   const update = useLauncherStore((s) => s.updateSettings);
   const currentShape = windowShape(settings.windowSize);
@@ -546,7 +526,7 @@ function SettingsPage({ reduceMotion }: { reduceMotion: boolean }) {
 
   return (
     <div className="settings-layout">
-      <div className="settings-tabs" role="tablist" aria-label="设置分类">
+      <div className="settings-tabs" role="tablist" aria-label={text.tabsAria}>
         {(["display", "performance", "prompts", "controls"] as const).map((item) => (
           <button
             key={item}
@@ -556,7 +536,7 @@ function SettingsPage({ reduceMotion }: { reduceMotion: boolean }) {
             className={tab === item ? "is-active" : ""}
             onClick={() => setTab(item)}
           >
-            {item === "display" ? "画面" : item === "performance" ? "性能" : item === "prompts" ? "提示" : "按键"}
+            {text.tabs[item]}
             {tab === item && (
               <motion.span
                 className="settings-tabs__ink"
@@ -571,7 +551,7 @@ function SettingsPage({ reduceMotion }: { reduceMotion: boolean }) {
       <AnimatePresence mode="wait" initial={false}>
         <motion.div
           key={tab}
-          className="subpage-scroll settings-scroll"
+          className={`subpage-scroll settings-scroll settings-scroll--${tab}`}
           role="tabpanel"
           initial={reduceMotion ? false : { opacity: 0, x: 10 }}
           animate={{ opacity: 1, x: 0 }}
@@ -580,19 +560,31 @@ function SettingsPage({ reduceMotion }: { reduceMotion: boolean }) {
         >
           {tab === "display" ? (
             <>
-              <SettingRow icon="settings" label="显示模式" hint="窗口方便切换应用；全屏更沉浸">
+              <SettingRow icon="about" label={text.language.label} hint={text.language.hint}>
+                <Segmented
+                  group="language"
+                  reduceMotion={reduceMotion}
+                  value={language}
+                  onChange={(nextLanguage) => update({ language: normalizeLanguage(nextLanguage) })}
+                  options={[
+                    { value: "zh", label: text.language.chinese },
+                    { value: "en", label: text.language.english },
+                  ]}
+                />
+              </SettingRow>
+              <SettingRow icon="settings" label={text.displayMode.label} hint={text.displayMode.hint}>
                 <Segmented
                   group="display-mode"
                   reduceMotion={reduceMotion}
                   value={settings.displayMode}
                   onChange={(displayMode: DisplayMode) => update({ displayMode })}
                   options={[
-                    { value: "windowed", label: "窗口" },
-                    { value: "fullscreen", label: "全屏" },
+                    { value: "windowed", label: text.displayMode.windowed },
+                    { value: "fullscreen", label: text.displayMode.fullscreen },
                   ]}
                 />
               </SettingRow>
-              <SettingRow icon="settings" label="窗口画幅" hint="实验性，目前不完善">
+              <SettingRow icon="settings" label={text.windowShape.label} hint={text.windowShape.hint}>
                 <Segmented
                   group="window-shape"
                   reduceMotion={reduceMotion}
@@ -610,44 +602,44 @@ function SettingsPage({ reduceMotion }: { reduceMotion: boolean }) {
                   ]}
                 />
               </SettingRow>
-              <SettingRow icon="folder" label="窗口分辨率" hint="仅列出当前画幅可选尺寸；main 构建生效">
+              <SettingRow icon="folder" label={text.windowSize.label} hint={text.windowSize.hint}>
                 <CycleValue
                   values={WINDOW_SIZES_BY_SHAPE[currentShape]}
                   value={settings.windowSize}
                   onChange={(windowSize: WindowSize) => update({ windowSize })}
-                  label="窗口分辨率"
+                  label={text.windowSize.label}
                 />
               </SettingRow>
-              <SettingRow icon="quill" label="画面比例" hint="跟随窗口：原生 Hor+ 扩展视野；保持 16:9 会留黑边">
+              <SettingRow icon="quill" label={text.aspectMode.label} hint={text.aspectMode.hint}>
                 <Segmented
                   group="aspect-mode"
                   reduceMotion={reduceMotion}
                   value={settings.aspectMode}
                   onChange={(aspectMode: AspectMode) => update({ aspectMode })}
                   options={[
-                    { value: "window", label: "跟随窗口" },
-                    { value: "16:9", label: "保持 16:9" },
+                    { value: "window", label: text.aspectMode.window },
+                    { value: "16:9", label: text.aspectMode.keep },
                   ]}
                 />
               </SettingRow>
-              <SettingRow icon="play" label="垂直同步" hint="开启可避免撕裂；竞技测试时可关闭">
-                <Toggle checked={settings.vsync} onChange={(vsync) => update({ vsync })} label="垂直同步" />
+              <SettingRow icon="play" label={text.vsync.label} hint={text.vsync.hint}>
+                <Toggle checked={settings.vsync} onChange={(vsync) => update({ vsync })} label={text.vsync.label} />
               </SettingRow>
-              <SettingRow icon="quill" label="渲染倍数" hint="360p 到 2700p，900p 为原始高度；提高会更清晰也更吃配置">
+              <SettingRow icon="quill" label={text.renderScale.label} hint={text.renderScale.hint}>
                 <CycleValue
                   values={RENDER_SCALES}
                   value={settings.resolution}
                   onChange={(resolution: RenderScale) => update({ resolution })}
-                  label="渲染倍数"
+                  label={text.renderScale.label}
                 />
               </SettingRow>
-              <SettingRow icon="bookmark" label="减少动态" hint="关闭启动器视差、轻摆和页面转场">
-                <Toggle checked={settings.reduceMotion} onChange={(reduceMotion) => update({ reduceMotion })} label="减少动态" />
+              <SettingRow icon="bookmark" label={text.reduceMotion.label} hint={text.reduceMotion.hint}>
+                <Toggle checked={settings.reduceMotion} onChange={(reduceMotion) => update({ reduceMotion })} label={text.reduceMotion.label} />
               </SettingRow>
             </>
           ) : tab === "performance" ? (
             <>
-              <SettingRow icon="leaf" label="ScarletNX 版本" hint="main 为当前自维护构建">
+              <SettingRow icon="leaf" label={text.runtime.label} hint={text.runtime.hint}>
                 <Segmented
                   group="runtime"
                   reduceMotion={reduceMotion}
@@ -659,67 +651,70 @@ function SettingsPage({ reduceMotion }: { reduceMotion: boolean }) {
                   ]}
                 />
               </SettingRow>
-              <SettingRow icon="settings" label="游戏帧率" hint="30 为原生节奏；60 使用 origins_tuning 实验模块">
+              <SettingRow icon="settings" label={text.frameRate.label} hint={text.frameRate.hint}>
                 <Segmented
                   group="frame-rate"
                   reduceMotion={reduceMotion}
                   value={settings.frameRate}
                   onChange={(frameRate: FrameRate) => update({ frameRate })}
                   options={[
-                    { value: "30", label: "30 帧" },
-                    { value: "60", label: "60 帧" },
+                    { value: "30", label: text.frameRate.fps30 },
+                    { value: "60", label: text.frameRate.fps60 },
                   ]}
                 />
               </SettingRow>
-              <SettingRow icon="play" label="异步 Pipeline" hint="未就绪 Shader 先跳过，避免新场景整帧等待">
+              <SettingRow icon="play" label={text.asyncPipelines.label} hint={text.asyncPipelines.hint}>
                 <Toggle
                   checked={settings.asyncPipelines}
                   onChange={(asyncPipelines) => update({ asyncPipelines })}
-                  label="异步 Pipeline"
+                  label={text.asyncPipelines.label}
                 />
               </SettingRow>
-              <SettingRow icon="quill" label="ASTC 贴图" hint="近似会后台转码；精确用更多显存换稳定">
+              <SettingRow icon="quill" label={text.astc.label} hint={text.astc.hint}>
                 <Segmented
                   group="astc"
                   reduceMotion={reduceMotion}
                   value={settings.astcTextures}
                   onChange={(astcTextures) => update({ astcTextures })}
                   options={[
-                    { value: 0, label: "近似" },
-                    { value: 1, label: "精确" },
-                    { value: 2, label: "载入" },
+                    { value: 0, label: text.astc.approximate },
+                    { value: 1, label: text.astc.exact },
+                    { value: 2, label: text.astc.load },
                   ]}
                 />
               </SettingRow>
-              <SettingRow icon="settings" label="帧节奏" hint="通常选“显示”；“等待”更严格但可能降低吞吐">
+              <SettingRow icon="settings" label={text.framePacing.label} hint={text.framePacing.hint}>
                 <Segmented
                   group="frame-pacing"
                   reduceMotion={reduceMotion}
                   value={settings.framePacing}
                   onChange={(framePacing: FramePacing) => update({ framePacing })}
-                  options={FRAME_PACINGS}
+                  options={FRAME_PACING_VALUES.map((value) => ({
+                    value,
+                    label: value === 0 ? text.framePacing.timer : value === 1 ? text.framePacing.display : text.framePacing.wait,
+                  }))}
                 />
               </SettingRow>
-              <SettingRow icon="folder" label="性能叠加层" hint="在游戏画面角落显示 FPS、帧时间与显存">
+              <SettingRow icon="folder" label={text.statsOverlay.label} hint={text.statsOverlay.hint}>
                 <Toggle
                   checked={settings.statsOverlay}
                   onChange={(statsOverlay) => update({ statsOverlay })}
-                  label="性能叠加层"
+                  label={text.statsOverlay.label}
                 />
               </SettingRow>
             </>
           ) : tab === "prompts" ? (
             <>
-              <SettingRow icon="quill" label="按键提示" hint="Xbox 使用 A/B/X/Y 与 LT/RT；键鼠按 Storybook 默认键位生成键帽">
+              <SettingRow icon="quill" label={text.prompts.label} hint={text.prompts.hint}>
                 <Segmented
                   group="prompt-layout"
                   reduceMotion={reduceMotion}
                   value={settings.promptLayout}
                   onChange={(promptLayout: PromptLayout) => update({ promptLayout })}
                   options={[
-                    { value: "xbox", label: "Xbox" },
-                    { value: "keyboard", label: "键鼠" },
-                    { value: "switch", label: "原版" },
+                    { value: "xbox", label: text.prompts.xbox },
+                    { value: "keyboard", label: text.prompts.keyboard },
+                    { value: "switch", label: text.prompts.original },
                   ]}
                 />
               </SettingRow>
@@ -728,13 +723,9 @@ function SettingsPage({ reduceMotion }: { reduceMotion: boolean }) {
                   <i>W</i><i>A</i><i>S</i><i>D</i>
                 </span>
                 <div>
-                  <b>{settings.promptLayout === "xbox" ? "Xbox 提示布局" : settings.promptLayout === "keyboard" ? "键鼠键帽布局" : "Switch 原版提示"}</b>
+                  <b>{text.prompts.titles[settings.promptLayout]}</b>
                   <small>
-                    {settings.promptLayout === "xbox"
-                      ? "A 在下方确认；LB / RB 与 LT / RT 替换原肩键和扳机图示。"
-                      : settings.promptLayout === "keyboard"
-                        ? "显示 WASD、IJKL、Space、LMB / RMB 等实际键位。"
-                        : "保留游戏原始的 Switch 按钮图示。"}
+                    {text.prompts.texts[settings.promptLayout]}
                   </small>
                 </div>
                 <span className="prompt-preview__pad">
@@ -743,7 +734,7 @@ function SettingsPage({ reduceMotion }: { reduceMotion: boolean }) {
               </div>
               <p className="soft-note soft-note--small">
                 <Icon name="shield" size={14} />
-                <span>提示布局只改变按钮图案；要调整键鼠或手柄的实际输入，请到“按键”标签重新绑定。</span>
+                <span>{text.prompts.note}</span>
               </p>
             </>
           ) : (
@@ -755,25 +746,22 @@ function SettingsPage({ reduceMotion }: { reduceMotion: boolean }) {
         </motion.div>
       </AnimatePresence>
       <p className="settings-footnote">
-        {tab === "controls" ? "键位保存后下次启动生效 · 支持键盘、鼠标键与标准手柄" : "宽屏采用原生 Hor+；60 帧为实验适配 · FSR 暂未接入"}
+        {tab === "controls" ? text.footnoteControls : text.footnote}
       </p>
     </div>
   );
 }
 
-const MOD_CATEGORIES = [
-  { id: "theme", icon: "quill" as IconName, title: "主题书衣", text: "换一套配色、字体和页面装饰，让每次打开都有新鲜感。" },
-  { id: "texture", icon: "settings" as IconName, title: "贴图小物", text: "管理可选的纹理覆盖与画质调整，支持一键停用。" },
-  { id: "audio", icon: "play" as IconName, title: "声音风景", text: "为不同页面挑一段轻音乐或翻页音效，可独立开关。" },
-];
+const MOD_CATEGORY_ICONS: Record<string, IconName> = { theme: "quill", texture: "settings", audio: "play" };
 
 function ModsPage({ reduceMotion }: { reduceMotion: boolean }) {
+  const text = useCopy().mods;
   const [category, setCategory] = useState("theme");
-  const current = MOD_CATEGORIES.find((item) => item.id === category) ?? MOD_CATEGORIES[0];
+  const current = text.categories.find((item) => item.id === category) ?? text.categories[0];
   return (
     <div className="mods-layout">
-      <div className="mod-tabs" role="tablist" aria-label="小物分类">
-        {MOD_CATEGORIES.map((item) => (
+      <div className="mod-tabs" role="tablist" aria-label={text.tabsAria}>
+        {text.categories.map((item) => (
           <button
             key={item.id}
             type="button"
@@ -782,7 +770,7 @@ function ModsPage({ reduceMotion }: { reduceMotion: boolean }) {
             className={category === item.id ? "is-active" : ""}
             onClick={() => setCategory(item.id)}
           >
-            {item.title.slice(0, 2)}
+            {item.tab}
           </button>
         ))}
       </div>
@@ -796,15 +784,15 @@ function ModsPage({ reduceMotion }: { reduceMotion: boolean }) {
           exit={reduceMotion ? undefined : { opacity: 0, y: -7 }}
           transition={{ duration: reduceMotion ? 0 : 0.22 }}
         >
-          <span className="mod-feature__icon"><Icon name={current.icon} size={24} /></span>
+          <span className="mod-feature__icon"><Icon name={MOD_CATEGORY_ICONS[current.id] ?? "leaf"} size={24} /></span>
           <b>{current.title}</b>
           <p>{current.text}</p>
-          <span className="mod-feature__tag">正在发芽 · 下一阶段接入</span>
+          <span className="mod-feature__tag">{text.tag}</span>
         </motion.div>
       </AnimatePresence>
       <p className="soft-note soft-note--small">
         <Icon name="folder" size={14} />
-        <span>计划使用独立目录管理，启用失败可随时回滚。</span>
+        <span>{text.note}</span>
       </p>
     </div>
   );
@@ -844,6 +832,7 @@ function CycleValue<T extends string | number>({
   onChange: (next: T) => void;
   label: string;
 }) {
+  const text = useCopy().settings;
   const index = Math.max(0, values.findIndex((item) => item.value === value));
   const move = (delta: number) => {
     const next = (index + delta + values.length) % values.length;
@@ -851,11 +840,11 @@ function CycleValue<T extends string | number>({
   };
   return (
     <div className="cycle-control" role="group" aria-label={label}>
-      <button type="button" aria-label={`${label}上一项`} onClick={() => move(-1)}>
+      <button type="button" aria-label={text.cyclePrevious(label)} onClick={() => move(-1)}>
         ‹
       </button>
       <span>{values[index]?.label ?? String(value)}</span>
-      <button type="button" aria-label={`${label}下一项`} onClick={() => move(1)}>
+      <button type="button" aria-label={text.cycleNext(label)} onClick={() => move(1)}>
         ›
       </button>
     </div>

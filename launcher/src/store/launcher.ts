@@ -4,6 +4,7 @@ import {
   backupSave,
   cancelSetupBuild,
   cancelShaderPrepare,
+  fetchSystemLanguages,
   fetchSetupStatus,
   fetchSaves,
   fetchPrepareStatus,
@@ -20,6 +21,8 @@ import {
   type SetupStatus,
 } from "../api";
 import { createDefaultInputProfile, normalizeInputProfile, type InputProfile } from "../inputBindings";
+import { localizeBackendText, localizeError } from "../backendText";
+import { detectSystemLanguage, getCopy, normalizeLanguage, type Language } from "../i18n";
 
 export type PageId = "menu" | "prepare" | "saves" | "settings" | "mods" | "about";
 export type MenuId = "continue" | "prepare" | "saves" | "settings" | "mods" | "about" | "exit";
@@ -27,6 +30,9 @@ export type LaunchState = "idle" | "launching" | "running" | "error";
 
 export interface LauncherSettings extends LaunchProfile {
   reduceMotion: boolean;
+  language: Language;
+  /** The system-language suggestion is evaluated once and never shown again after being seen or handled. */
+  languageSuggestionSeen: boolean;
 }
 
 interface LauncherStore {
@@ -42,11 +48,15 @@ interface LauncherStore {
   setupBusy: boolean;
   notice: string | null;
   saveBusy: boolean;
+  languageSuggestion: Language | null;
   settings: LauncherSettings;
   setActiveMenu: (id: MenuId) => void;
   setPage: (page: PageId) => void;
   setNotice: (text: string | null) => void;
   updateSettings: (patch: Partial<LauncherSettings>) => void;
+  initializeLanguageSuggestion: () => Promise<void>;
+  acceptLanguageSuggestion: () => void;
+  dismissLanguageSuggestion: () => void;
   refreshStatus: () => Promise<void>;
   refreshSaves: () => Promise<void>;
   refreshPrepareStatus: () => Promise<void>;
@@ -77,7 +87,14 @@ const defaultSettings: LauncherSettings = {
   promptLayout: "xbox" as PromptLayout,
   inputProfile: createDefaultInputProfile(),
   reduceMotion: false,
+  language: initialLanguage(),
+  languageSuggestionSeen: false,
 };
+
+function initialLanguage(): Language {
+  if (typeof window === "undefined") return "zh";
+  return normalizeLanguage(new URLSearchParams(window.location.search).get("lang"));
+}
 
 function initialPage(): PageId {
   if (typeof window === "undefined") return "menu";
@@ -120,19 +137,61 @@ export const useLauncherStore = create<LauncherStore>()(
       setupBusy: false,
       notice: null,
       saveBusy: false,
+      languageSuggestion: null,
       settings: defaultSettings,
 
       setActiveMenu: (activeMenu) => set({ activeMenu }),
       setPage: (page) => set({ page }),
       setNotice: (notice) => set({ notice }),
-      updateSettings: (patch) => set((state) => ({ settings: { ...state.settings, ...patch } })),
+      updateSettings: (patch) =>
+        set((state) => {
+          const manualLanguage = patch.language !== undefined;
+          return {
+            settings: {
+              ...state.settings,
+              ...patch,
+              ...(manualLanguage ? { languageSuggestionSeen: true } : {}),
+            },
+            ...(manualLanguage ? { languageSuggestion: null } : {}),
+          };
+        }),
+
+      initializeLanguageSuggestion: async () => {
+        if (get().settings.languageSuggestionSeen) return;
+        try {
+          const systemLanguages = await fetchSystemLanguages();
+          const detected = detectSystemLanguage(systemLanguages);
+          const current = get();
+          if (current.settings.languageSuggestionSeen) return;
+          if (!detected || detected === current.settings.language) {
+            set((state) => ({ settings: { ...state.settings, languageSuggestionSeen: true } }));
+            return;
+          }
+          // Consume the one-time hint as soon as it is shown, so closing the window or ignoring it will not repeat it.
+          set((state) => ({
+            settings: { ...state.settings, languageSuggestionSeen: true },
+            languageSuggestion: detected,
+          }));
+        } catch {
+          // A transient detection failure must not consume the user's one-time suggestion.
+        }
+      },
+
+      acceptLanguageSuggestion: () => {
+        const suggested = get().languageSuggestion;
+        if (!suggested) return;
+        get().updateSettings({ language: suggested });
+      },
+
+      dismissLanguageSuggestion: () => set({ languageSuggestion: null }),
 
       refreshStatus: async () => {
         try {
           const status = await fetchStatus();
           set({ status, launchState: status.gameRunning ? "running" : get().launchState === "running" ? "idle" : get().launchState });
         } catch (error) {
-          set({ notice: `无法读取运行状态：${String(error)}` });
+          const language = get().settings.language;
+          set({ notice: getCopy(language).store.statusFailed(localizeError(error, language)) });
         }
       },
 
@@ -141,7 +200,8 @@ export const useLauncherStore = create<LauncherStore>()(
           const saves = await fetchSaves();
           set({ saves });
         } catch (error) {
-          set({ notice: `无法读取存档：${String(error)}` });
+          const language = get().settings.language;
+          set({ notice: getCopy(language).store.savesFailed(localizeError(error, language)) });
         }
       },
 
@@ -149,7 +209,8 @@ export const useLauncherStore = create<LauncherStore>()(
         try {
           set({ prepareStatus: await fetchPrepareStatus() });
         } catch (error) {
-          set({ notice: `无法读取 Shader 准备状态：${String(error)}` });
+          const language = get().settings.language;
+          set({ notice: getCopy(language).store.prepareStatusFailed(localizeError(error, language)) });
         }
       },
 
@@ -162,11 +223,12 @@ export const useLauncherStore = create<LauncherStore>()(
             setupJustCompleted: Boolean(previous?.running && next.complete) || get().setupJustCompleted,
           });
         } catch (error) {
-          set({ notice: `无法读取首次引导状态：${String(error)}` });
+          const language = get().settings.language;
+          set({ notice: getCopy(language).store.setupStatusFailed(localizeError(error, language)) });
         }
       },
 
-      pickSetupSource: async (kind) => pickSetupPath(kind),
+      pickSetupSource: async (kind) => pickSetupPath(kind, get().settings.language),
 
       startSetup: async (source, keys) => {
         if (get().setupBusy || get().setupStatus?.running) return;
@@ -176,19 +238,24 @@ export const useLauncherStore = create<LauncherStore>()(
           set({ setupBusy: false });
           await get().refreshSetupStatus();
         } catch (error) {
-          set({ setupBusy: false, notice: `首次编译启动失败：${String(error)}` });
-          throw error;
+          const language = get().settings.language;
+          const detail = localizeError(error, language);
+          set({ setupBusy: false, notice: getCopy(language).store.setupStartFailed(detail) });
+          throw new Error(detail);
         }
       },
 
       cancelSetup: async () => {
         try {
           const message = await cancelSetupBuild();
-          set({ notice: message });
-          get().resetNoticeLater(message, 3200);
+          const language = get().settings.language;
+          const notice = localizeBackendText(message, language);
+          set({ notice });
+          get().resetNoticeLater(notice, 3200);
           await get().refreshSetupStatus();
         } catch (error) {
-          set({ notice: `无法停止首次编译：${String(error)}` });
+          const language = get().settings.language;
+          set({ notice: getCopy(language).store.cancelSetupFailed(localizeError(error, language)) });
         }
       },
 
@@ -202,51 +269,62 @@ export const useLauncherStore = create<LauncherStore>()(
 
       startPrepare: async () => {
         if (get().prepareBusy || get().prepareStatus?.running) return;
-        set({ prepareBusy: true, notice: "正在拉起准备进程…" });
+        const language = get().settings.language;
+        set({ prepareBusy: true, notice: getCopy(language).store.startingPrepare });
         try {
           const message = await startShaderPrepare(launchProfile(get().settings));
-          set({ prepareBusy: false, notice: message });
-          get().resetNoticeLater(message, 2800);
+          const notice = localizeBackendText(message, language);
+          set({ prepareBusy: false, notice });
+          get().resetNoticeLater(notice, 2800);
           await get().refreshPrepareStatus();
         } catch (error) {
-          set({ prepareBusy: false, notice: `Shader 准备失败：${String(error)}` });
+          set({ prepareBusy: false, notice: getCopy(language).store.prepareFailed(localizeError(error, language)) });
         }
       },
 
       cancelPrepare: async () => {
         try {
           const message = await cancelShaderPrepare();
-          set({ notice: message });
-          get().resetNoticeLater(message, 2800);
+          const language = get().settings.language;
+          const notice = localizeBackendText(message, language);
+          set({ notice });
+          get().resetNoticeLater(notice, 2800);
           await get().refreshPrepareStatus();
         } catch (error) {
-          set({ notice: `停止准备失败：${String(error)}` });
+          const language = get().settings.language;
+          set({ notice: getCopy(language).store.cancelPrepareFailed(localizeError(error, language)) });
         }
       },
 
       startGame: async () => {
         if (get().launchState === "launching") return;
-        set({ launchState: "launching", notice: "正在翻开故事页…" });
+        const language = get().settings.language;
+        set({ launchState: "launching", notice: getCopy(language).store.launchingGame });
         try {
           const profile = launchProfile(get().settings);
-          const message = await launchGame(profile);
-          set({ launchState: "running", notice: message });
-          get().resetNoticeLater(message, 3600);
+          const supplied = await launchGame(profile);
+          const notice = localizeBackendText(supplied, language);
+          set({ launchState: "running", notice });
+          get().resetNoticeLater(notice, 3600);
           window.setTimeout(() => void get().refreshStatus(), 1400);
         } catch (error) {
-          set({ launchState: "error", notice: `启动失败：${String(error)}` });
+          set({ launchState: "error", notice: getCopy(language).store.launchFailed(localizeError(error, language)) });
         }
       },
 
       makeBackup: async () => {
         if (get().saveBusy) return;
-        set({ saveBusy: true, notice: "正在压好书签并备份存档…" });
+        const language = get().settings.language;
+        set({ saveBusy: true, notice: getCopy(language).store.backingUp });
         try {
           const out = await backupSave();
-          set({ saveBusy: false, notice: inPreview() ? "存档备份完成（浏览器预览）" : `存档已备份到 ${out}` });
-          get().resetNoticeLater(get().notice || "存档备份完成", 4200);
+          const notice = inPreview()
+            ? getCopy(language).store.backupDonePreview
+            : getCopy(language).store.backupDone(out);
+          set({ saveBusy: false, notice });
+          get().resetNoticeLater(notice, 4200);
         } catch (error) {
-          set({ saveBusy: false, notice: `备份失败：${String(error)}` });
+          set({ saveBusy: false, notice: getCopy(language).store.backupFailed(localizeError(error, language)) });
         }
       },
 
@@ -258,7 +336,7 @@ export const useLauncherStore = create<LauncherStore>()(
     }),
     {
       name: "scarlet-origins-launcher",
-      version: 7,
+      version: 9,
       partialize: (state) => ({ settings: state.settings }),
       migrate: (persistedState, version) => {
         const saved = persistedState as { settings?: Partial<LauncherSettings> };
@@ -271,6 +349,14 @@ export const useLauncherStore = create<LauncherStore>()(
                 ? 1
                 : (saved.settings?.astcTextures ?? defaultSettings.astcTextures),
             inputProfile: normalizeInputProfile(saved.settings?.inputProfile as InputProfile | undefined),
+            language:
+              saved.settings?.language === undefined
+                ? defaultSettings.language
+                : normalizeLanguage(saved.settings.language),
+            languageSuggestionSeen:
+              typeof saved.settings?.languageSuggestionSeen === "boolean"
+                ? saved.settings.languageSuggestionSeen
+                : false,
           },
         };
       },

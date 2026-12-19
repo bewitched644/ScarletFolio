@@ -2,10 +2,12 @@ import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useState } from "react";
 import { BookmarkMenu } from "./components/BookmarkMenu";
 import { AboutPage } from "./components/AboutPage";
+import { LanguageSuggestion } from "./components/LanguageSuggestion";
 import { PageArtwork } from "./components/PageArtwork";
 import { SetupWizard } from "./components/SetupWizard";
 import { TitleBar } from "./components/TitleBar";
 import { useLauncherStore } from "./store/launcher";
+import { useCopy, useDocumentLanguage } from "./useCopy";
 
 export default function App() {
   const page = useLauncherStore((s) => s.page);
@@ -15,17 +17,22 @@ export default function App() {
   const notice = useLauncherStore((s) => s.notice);
   const launchState = useLauncherStore((s) => s.launchState);
   const settings = useLauncherStore((s) => s.settings);
+  const languageSuggestion = useLauncherStore((s) => s.languageSuggestion);
+  const copy = useCopy();
+  useDocumentLanguage(settings.language);
   const refreshStatus = useLauncherStore((s) => s.refreshStatus);
   const refreshSetupStatus = useLauncherStore((s) => s.refreshSetupStatus);
   const refreshSaves = useLauncherStore((s) => s.refreshSaves);
+  const initializeLanguageSuggestion = useLauncherStore((s) => s.initializeLanguageSuggestion);
   const startGame = useLauncherStore((s) => s.startGame);
   const [showGrid, setShowGrid] = useState(() => new URLSearchParams(window.location.search).get("grid") === "1");
   const [setupBooted, setSetupBooted] = useState(false);
 
   useEffect(() => {
+    void initializeLanguageSuggestion();
     void Promise.all([refreshStatus(), refreshSetupStatus()]).finally(() => setSetupBooted(true));
     if (useLauncherStore.getState().page === "saves") void refreshSaves();
-  }, [refreshSaves, refreshSetupStatus, refreshStatus]);
+  }, [initializeLanguageSuggestion, refreshSaves, refreshSetupStatus, refreshStatus]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -52,7 +59,7 @@ export default function App() {
   }, [refreshStatus, running]);
 
   return (
-    <div className={`fresh-shell ${settings.reduceMotion ? "reduce-motion" : ""}`}>
+    <div className={`fresh-shell lang-${settings.language} ${languageSuggestion ? "has-language-suggestion" : ""} ${settings.reduceMotion ? "reduce-motion" : ""}`}>
       <div className="fresh-backdrop" aria-hidden="true">
         <span className="fresh-blob fresh-blob--mint" />
         <span className="fresh-blob fresh-blob--sky" />
@@ -67,8 +74,8 @@ export default function App() {
       {!setupBooted ? (
         <main className="fresh-main setup-booting">
           <span className="setup-booting__leaf">✦</span>
-          <b>正在翻开第一页…</b>
-          <small>检查本机是否已经完成首次装订</small>
+          <b>{copy.boot.title}</b>
+          <small>{copy.boot.subtitle}</small>
         </main>
       ) : showSetup ? (
         <SetupWizard reduceMotion={settings.reduceMotion} />
@@ -92,17 +99,21 @@ export default function App() {
       <footer className="fresh-footer">
         <div className="fresh-footer__group">
           <span className={`fresh-dot ${running ? "is-running" : ""}`} />
-          <span>ScarletNX {showSetup ? "等待首次装订" : running ? "故事进行中" : ready ? "准备就绪" : "等待配置"}</span>
+          <span>ScarletNX {showSetup ? copy.footer.setup : running ? copy.footer.running : ready ? copy.footer.ready : copy.footer.unconfigured}</span>
         </div>
         <div className="fresh-footer__center">
-          <div className="project-credit">本项目基于 ScarletNX 打造 · 作者：旧时尘与土</div>
+          <div className="project-credit">{copy.footer.credit}</div>
         </div>
         <div className="fresh-footer__group fresh-footer__group--right">
-          <span>{status?.gpu ?? "Vulkan · 桌面 GPU"}</span>
+          <span>{!status?.gpu || status.gpu === "Vulkan · 桌面 GPU" ? copy.footer.desktopGpu : status.gpu}</span>
           <i />
-          <span>{settings.runtime === "main" ? "自定义按键 已接入" : "nightly 默认键位"}</span>
+          <span>{settings.runtime === "main" ? copy.footer.customInput : copy.footer.nightlyInput}</span>
         </div>
       </footer>
+
+      <AnimatePresence>
+        {languageSuggestion && <LanguageSuggestion key={languageSuggestion} target={languageSuggestion} reduceMotion={settings.reduceMotion} />}
+      </AnimatePresence>
 
       <AnimatePresence>
         {notice && (

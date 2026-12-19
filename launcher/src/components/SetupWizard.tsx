@@ -1,14 +1,9 @@
 import { motion } from "motion/react";
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { localizeBackendText, localizeError } from "../backendText";
 import { useLauncherStore } from "../store/launcher";
+import { useCopy, useLanguage } from "../useCopy";
 import { Icon } from "./Icon";
-
-const STEPS = [
-  { id: "choose", zh: "选好游戏文件", en: "Choose" },
-  { id: "reading", zh: "读取并解包", en: "Unpack" },
-  { id: "compiling", zh: "翻译游戏代码", en: "Compile" },
-  { id: "binding", zh: "装订成书", en: "Bind" },
-] as const;
 
 function baseName(path: string): string {
   return path.split(/[\\/]/).filter(Boolean).pop() ?? path;
@@ -26,6 +21,9 @@ function phaseStep(phase: string): number {
 }
 
 export function SetupWizard({ reduceMotion }: { reduceMotion: boolean }) {
+  const language = useLanguage();
+  const copy = useCopy();
+  const text = copy.setup;
   const status = useLauncherStore((s) => s.setupStatus);
   const busy = useLauncherStore((s) => s.setupBusy);
   const refresh = useLauncherStore((s) => s.refreshSetupStatus);
@@ -67,7 +65,7 @@ export function SetupWizard({ reduceMotion }: { reduceMotion: boolean }) {
       if (kind === "keys-file") setKeys(path);
       else setSource(path);
     } catch (error) {
-      setLocalError(String(error));
+      setLocalError(localizeError(error, language));
     } finally {
       setPicking(null);
     }
@@ -76,18 +74,18 @@ export function SetupWizard({ reduceMotion }: { reduceMotion: boolean }) {
   const begin = async () => {
     setLocalError(null);
     if (!source) {
-      setLocalError("先选一个游戏文件，或一个已经解包的游戏目录。");
+      setLocalError(text.chooseMissing);
       return;
     }
     try {
       await start(source, keys);
     } catch (error) {
-      setLocalError(String(error));
+      setLocalError(localizeError(error, language));
     }
   };
 
   return (
-    <main className="fresh-main setup-main">
+    <main className="fresh-main setup-main" aria-label={text.setupLabel}>
       <section className={`art-scene art-scene--setup ${reduceMotion ? "" : "is-alive"}`}>
         <div className="art-scene__wash art-scene__wash--one" aria-hidden="true" />
         <div className="art-scene__wash art-scene__wash--two" aria-hidden="true" />
@@ -109,11 +107,11 @@ export function SetupWizard({ reduceMotion }: { reduceMotion: boolean }) {
         <div className="setup-art-copy">
           <span>First page</span>
           <h1>
-            第一次翻开前，
+            {text.artTitle[0]}
             <br />
-            先把路铺好
+            {text.artTitle[1]}
           </h1>
-          <p>选择你从自己的主机导出的游戏文件。解包、翻译游戏代码和装订模块，都只在本机完成一次。</p>
+          <p>{text.artText}</p>
         </div>
         <span className="art-scene__credit">Original storybook studio · ScarletFolio</span>
       </section>
@@ -122,8 +120,8 @@ export function SetupWizard({ reduceMotion }: { reduceMotion: boolean }) {
         <div className="setup-panel__inner">
           <header className="setup-heading">
             <span className="setup-heading__eyebrow">First page · once only</span>
-            <h2>{complete ? "这本书装订好了" : "第一次翻开"}</h2>
-            <p>{complete ? "以后会直接进入故事书菜单。" : "只需要完成一次。文件变动或产物损坏时，才会再次请你修补。"}</p>
+            <h2>{complete ? text.headingComplete : text.headingFirst}</h2>
+            <p>{complete ? text.textComplete : text.textFirst}</p>
           </header>
 
           {complete ? (
@@ -133,11 +131,11 @@ export function SetupWizard({ reduceMotion }: { reduceMotion: boolean }) {
               animate={{ opacity: 1, scale: 1 }}
             >
               <div className="setup-complete__seal">✓</div>
-              <b>游戏代码已经装订完成</b>
-              <span>共生成 {formatMegabytes(status?.codeBytes ?? 0)} 的本机代码模块。</span>
+              <b>{text.completeTitle}</b>
+              <span>{text.completeText(formatMegabytes(status?.codeBytes ?? 0))}</span>
               <button type="button" className="setup-primary" onClick={finish}>
                 <Icon name="play" size={16} />
-                翻开故事
+                {text.openStory}
               </button>
             </motion.div>
           ) : running ? (
@@ -150,12 +148,12 @@ export function SetupWizard({ reduceMotion }: { reduceMotion: boolean }) {
                   </div>
                 </div>
                 <div className="setup-running__copy">
-                  <span>正在装订你的故事书</span>
-                  <b>{status?.detail || "正在唤醒编译器…"}</b>
+                  <span>{text.runningTitle}</span>
+                  <b>{status?.detail ? localizeBackendText(status.detail, language) : text.wakingCompiler}</b>
                   <small>
                     {status?.blocksTotal
-                      ? `已完成 ${status.blocksDone} / ${status.blocksTotal} 段 · ${Math.round((status.elapsedMs ?? 0) / 1000)} 秒`
-                      : `已用时 ${Math.round((status?.elapsedMs ?? 0) / 1000)} 秒`}
+                      ? text.blocks(status.blocksDone, status.blocksTotal, Math.round((status.elapsedMs ?? 0) / 1000))
+                      : text.elapsed(Math.round((status?.elapsedMs ?? 0) / 1000))}
                   </small>
                 </div>
               </div>
@@ -165,9 +163,9 @@ export function SetupWizard({ reduceMotion }: { reduceMotion: boolean }) {
                   transition={reduceMotion ? { duration: 0 } : { type: "spring", stiffness: 120, damping: 24 }}
                 />
               </div>
-              <p className="setup-keep-open">编译期间请保持窗口打开。关上也不会丢失游戏或存档，下次会回到这里继续。</p>
+              <p className="setup-keep-open">{text.keepOpen}</p>
               <button type="button" className="setup-cancel" onClick={() => void cancel()}>
-                先停下来，稍后再继续
+                {text.stopForNow}
               </button>
             </div>
           ) : (
@@ -175,7 +173,7 @@ export function SetupWizard({ reduceMotion }: { reduceMotion: boolean }) {
               {status?.reason && (
                 <div className={`setup-reason ${status.canRebuild ? "is-repair" : ""}`}>
                   <Icon name={status.canRebuild ? "refresh" : "leaf"} size={15} />
-                  <span>{status.canRebuild ? `${status.reason}。可以直接用原文件重新编译。` : status.reason}</span>
+                  <span>{status.canRebuild ? `${localizeBackendText(status.reason, language)}${language === "en" ? " " : "。"}${text.rebuildHint}` : localizeBackendText(status.reason, language)}</span>
                 </div>
               )}
 
@@ -183,8 +181,8 @@ export function SetupWizard({ reduceMotion }: { reduceMotion: boolean }) {
                 <div className="setup-picker__label">
                   <span>1</span>
                   <div>
-                    <b>游戏文件</b>
-                    <small>支持 XCI / NSP / XCZ / NSZ / NRO，或已经解包的目录</small>
+                    <b>{text.gameLabel}</b>
+                    <small>{text.gameHelp}</small>
                   </div>
                 </div>
                 {source ? (
@@ -194,17 +192,17 @@ export function SetupWizard({ reduceMotion }: { reduceMotion: boolean }) {
                       <b>{baseName(source)}</b>
                       <small>{source}</small>
                     </div>
-                    <button type="button" onClick={() => setSource("")}>更换</button>
+                    <button type="button" onClick={() => setSource("")}>{text.change}</button>
                   </div>
                 ) : (
                   <div className="setup-source-actions">
                     <button type="button" disabled={picking !== null} onClick={() => void choose("game-file")}>
                       <Icon name="bookmark" size={15} />
-                      选择游戏文件
+                      {text.chooseFile}
                     </button>
                     <button type="button" disabled={picking !== null} onClick={() => void choose("game-folder")}>
                       <Icon name="folder" size={15} />
-                      选择解包目录
+                      {text.chooseFolder}
                     </button>
                   </div>
                 )}
@@ -214,8 +212,8 @@ export function SetupWizard({ reduceMotion }: { reduceMotion: boolean }) {
                 <div className="setup-picker__label">
                   <span>2</span>
                   <div>
-                    <b>密钥文件</b>
-                    <small>需要时选择 prod.keys；已有解包目录时可以跳过</small>
+                    <b>{text.keysLabel}</b>
+                    <small>{text.keysHelp}</small>
                   </div>
                 </div>
                 {keys ? (
@@ -225,22 +223,22 @@ export function SetupWizard({ reduceMotion }: { reduceMotion: boolean }) {
                       <b>{baseName(keys)}</b>
                       <small>{keys}</small>
                     </div>
-                    <button type="button" onClick={() => setKeys("")}>移除</button>
+                    <button type="button" onClick={() => setKeys("")}>{text.remove}</button>
                   </div>
                 ) : (
                   <button type="button" className="setup-keys-button" disabled={picking !== null} onClick={() => void choose("keys-file")}>
                     <Icon name="shield" size={14} />
-                    选择 prod.keys（可选）
+                    {text.chooseKeys}
                   </button>
                 )}
               </div>
 
               <div className="setup-step-ribbon" aria-hidden="true">
-                {STEPS.map((step, index) => (
-                  <div key={step.id} className={index === 0 && source ? "is-ready" : ""}>
+                {text.steps.map((step, index) => (
+                  <div key={step.label} className={index === 0 && source ? "is-ready" : ""}>
                     <span>{index + 1}</span>
-                    <b>{step.zh}</b>
-                    <small>{step.en}</small>
+                    <b>{step.label}</b>
+                    <small>{step.sub}</small>
                   </div>
                 ))}
               </div>
@@ -254,9 +252,9 @@ export function SetupWizard({ reduceMotion }: { reduceMotion: boolean }) {
                 onClick={() => void begin()}
               >
                 <Icon name="quill" size={16} />
-                {status?.canRebuild ? "修补并重新编译" : busy ? "正在翻开编译之书…" : "开始第一次装订"}
+                {status?.canRebuild ? text.repair : busy ? text.openingCompiler : text.begin}
               </button>
-              <p className="setup-fineprint">只读取你选择的本机文件；不会上传，不会覆盖用户存档，也不会把游戏内容打进分享包。</p>
+              <p className="setup-fineprint">{text.fineprint}</p>
             </>
           )}
         </div>

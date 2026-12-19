@@ -1,4 +1,6 @@
 import { windowControls } from "../api";
+import { useLauncherStore } from "../store/launcher";
+import { useCopy, useLanguage } from "../useCopy";
 
 interface TitleBarProps {
   build: string;
@@ -7,6 +9,10 @@ interface TitleBarProps {
 }
 
 export function TitleBar({ build, ready, running }: TitleBarProps) {
+  const copy = useCopy();
+  const language = useLanguage();
+  const updateSettings = useLauncherStore((state) => state.updateSettings);
+
   return (
     <header className="fresh-titlebar" data-tauri-drag-region>
       <div className="fresh-brand" data-tauri-drag-region>
@@ -22,15 +28,37 @@ export function TitleBar({ build, ready, running }: TitleBarProps) {
         <span className="fresh-brand__sub" data-tauri-drag-region>Cereza's storybook</span>
       </div>
       <div className="fresh-titlebar__right">
+        <div className="fresh-language" role="group" aria-label={copy.titlebar.languageLabel}>
+          <button
+            type="button"
+            className={language === "zh" ? "is-active" : ""}
+            aria-pressed={language === "zh"}
+            aria-label={copy.titlebar.switchToChinese}
+            title={copy.titlebar.switchToChinese}
+            onClick={() => updateSettings({ language: "zh" })}
+          >
+            {copy.titlebar.chinese}
+          </button>
+          <button
+            type="button"
+            className={language === "en" ? "is-active" : ""}
+            aria-pressed={language === "en"}
+            aria-label={copy.titlebar.switchToEnglish}
+            title={copy.titlebar.switchToEnglish}
+            onClick={() => updateSettings({ language: "en" })}
+          >
+            {copy.titlebar.english}
+          </button>
+        </div>
         <span className={`fresh-status ${running ? "is-running" : ready ? "is-ready" : "is-off"}`} data-tauri-drag-region>
           <i />
-          {running ? "故事进行中" : ready ? "准备就绪" : "等待配置"}
+          {running ? copy.titlebar.running : ready ? copy.titlebar.ready : copy.titlebar.unconfigured}
           <small>{build.replace("main ", "main · ")}</small>
         </span>
-        <button type="button" className="fresh-win-btn" aria-label="最小化" onClick={() => void windowControls.minimize()}>
+        <button type="button" className="fresh-win-btn" aria-label={copy.titlebar.minimize} title={copy.titlebar.minimize} onClick={() => void windowControls.minimize()}>
           <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M4.5 9h9" /></svg>
         </button>
-        <button type="button" className="fresh-win-btn fresh-win-btn--close" aria-label="关闭" onClick={() => void windowControls.close()}>
+        <button type="button" className="fresh-win-btn fresh-win-btn--close" aria-label={copy.titlebar.close} title={copy.titlebar.close} onClick={() => void windowControls.close()}>
           <svg viewBox="0 0 18 18" aria-hidden="true"><path d="m5.5 5.5 7 7M12.5 5.5l-7 7" /></svg>
         </button>
       </div>

@@ -75,79 +75,81 @@ export interface InputProfile {
 export interface KeyboardActionInfo {
   id: KeyboardAction;
   label: string;
+  labelEn: string;
   group: "Cereza" | "Cheshire" | "通用与系统";
 }
 
 export interface GamepadActionInfo {
   id: GamepadAction;
   label: string;
+  labelEn: string;
   group: "Cereza" | "Cheshire" | "通用与系统";
 }
 
 export const KEYBOARD_ACTIONS: KeyboardActionInfo[] = [
-  { id: "LSTICK_UP", label: "Cereza 向上移动", group: "Cereza" },
-  { id: "LSTICK_DOWN", label: "Cereza 向下移动", group: "Cereza" },
-  { id: "LSTICK_LEFT", label: "Cereza 向左移动", group: "Cereza" },
-  { id: "LSTICK_RIGHT", label: "Cereza 向右移动", group: "Cereza" },
-  { id: "WALK", label: "慢走", group: "Cereza" },
-  { id: "L", label: "拥抱 / 交互（L）", group: "Cereza" },
-  { id: "ZL", label: "魔女脉冲 / 荆棘（ZL）", group: "Cereza" },
-  { id: "STICK_L", label: "按下左摇杆（L3）", group: "Cereza" },
-  { id: "RSTICK_UP", label: "Cheshire 向上移动", group: "Cheshire" },
-  { id: "RSTICK_DOWN", label: "Cheshire 向下移动", group: "Cheshire" },
-  { id: "RSTICK_LEFT", label: "Cheshire 向左移动", group: "Cheshire" },
-  { id: "RSTICK_RIGHT", label: "Cheshire 向右移动", group: "Cheshire" },
-  { id: "ZR", label: "Cheshire 攻击（ZR）", group: "Cheshire" },
-  { id: "R", label: "元素技能（R）", group: "Cheshire" },
-  { id: "STICK_R", label: "按下右摇杆（R3）", group: "Cheshire" },
-  { id: "A", label: "确认 / A", group: "通用与系统" },
-  { id: "B", label: "取消 / B", group: "通用与系统" },
-  { id: "X", label: "动作 / X", group: "通用与系统" },
-  { id: "Y", label: "动作 / Y", group: "通用与系统" },
-  { id: "UP", label: "十字键上", group: "通用与系统" },
-  { id: "DOWN", label: "十字键下", group: "通用与系统" },
-  { id: "LEFT", label: "十字键左", group: "通用与系统" },
-  { id: "RIGHT", label: "十字键右", group: "通用与系统" },
-  { id: "PLUS", label: "暂停（Plus）", group: "通用与系统" },
-  { id: "MINUS", label: "绘本 / 地图（Minus）", group: "通用与系统" },
+  { id: "LSTICK_UP", label: "Cereza 向上移动", labelEn: "Move Cereza up", group: "Cereza" },
+  { id: "LSTICK_DOWN", label: "Cereza 向下移动", labelEn: "Move Cereza down", group: "Cereza" },
+  { id: "LSTICK_LEFT", label: "Cereza 向左移动", labelEn: "Move Cereza left", group: "Cereza" },
+  { id: "LSTICK_RIGHT", label: "Cereza 向右移动", labelEn: "Move Cereza right", group: "Cereza" },
+  { id: "WALK", label: "慢走", labelEn: "Walk slowly", group: "Cereza" },
+  { id: "L", label: "拥抱 / 交互（L）", labelEn: "Hug / Interact (L)", group: "Cereza" },
+  { id: "ZL", label: "魔女脉冲 / 荆棘（ZL）", labelEn: "Witch Pulse / Thorns (ZL)", group: "Cereza" },
+  { id: "STICK_L", label: "按下左摇杆（L3）", labelEn: "Press left stick (L3)", group: "Cereza" },
+  { id: "RSTICK_UP", label: "Cheshire 向上移动", labelEn: "Move Cheshire up", group: "Cheshire" },
+  { id: "RSTICK_DOWN", label: "Cheshire 向下移动", labelEn: "Move Cheshire down", group: "Cheshire" },
+  { id: "RSTICK_LEFT", label: "Cheshire 向左移动", labelEn: "Move Cheshire left", group: "Cheshire" },
+  { id: "RSTICK_RIGHT", label: "Cheshire 向右移动", labelEn: "Move Cheshire right", group: "Cheshire" },
+  { id: "ZR", label: "Cheshire 攻击（ZR）", labelEn: "Cheshire attack (ZR)", group: "Cheshire" },
+  { id: "R", label: "元素技能（R）", labelEn: "Elemental skill (R)", group: "Cheshire" },
+  { id: "STICK_R", label: "按下右摇杆（R3）", labelEn: "Press right stick (R3)", group: "Cheshire" },
+  { id: "A", label: "确认 / A", labelEn: "Confirm / A", group: "通用与系统" },
+  { id: "B", label: "取消 / B", labelEn: "Cancel / B", group: "通用与系统" },
+  { id: "X", label: "动作 / X", labelEn: "Action / X", group: "通用与系统" },
+  { id: "Y", label: "动作 / Y", labelEn: "Action / Y", group: "通用与系统" },
+  { id: "UP", label: "十字键上", labelEn: "D-pad up", group: "通用与系统" },
+  { id: "DOWN", label: "十字键下", labelEn: "D-pad down", group: "通用与系统" },
+  { id: "LEFT", label: "十字键左", labelEn: "D-pad left", group: "通用与系统" },
+  { id: "RIGHT", label: "十字键右", labelEn: "D-pad right", group: "通用与系统" },
+  { id: "PLUS", label: "暂停（Plus）", labelEn: "Pause (Plus)", group: "通用与系统" },
+  { id: "MINUS", label: "绘本 / 地图（Minus）", labelEn: "Storybook / Map (Minus)", group: "通用与系统" },
 ];
 
 export const GAMEPAD_ACTIONS: GamepadActionInfo[] = [
-  { id: "L", label: "拥抱 / 交互（L）", group: "Cereza" },
-  { id: "ZL", label: "魔女脉冲 / 荆棘（ZL）", group: "Cereza" },
-  { id: "STICK_L", label: "按下左摇杆（L3）", group: "Cereza" },
-  { id: "ZR", label: "Cheshire 攻击（ZR）", group: "Cheshire" },
-  { id: "R", label: "元素技能（R）", group: "Cheshire" },
-  { id: "STICK_R", label: "按下右摇杆（R3）", group: "Cheshire" },
-  { id: "A", label: "确认 / A", group: "通用与系统" },
-  { id: "B", label: "取消 / B", group: "通用与系统" },
-  { id: "X", label: "动作 / X", group: "通用与系统" },
-  { id: "Y", label: "动作 / Y", group: "通用与系统" },
-  { id: "PLUS", label: "暂停（Plus）", group: "通用与系统" },
-  { id: "MINUS", label: "绘本 / 地图（Minus）", group: "通用与系统" },
-  { id: "UP", label: "十字键上", group: "通用与系统" },
-  { id: "DOWN", label: "十字键下", group: "通用与系统" },
-  { id: "LEFT", label: "十字键左", group: "通用与系统" },
-  { id: "RIGHT", label: "十字键右", group: "通用与系统" },
+  { id: "L", label: "拥抱 / 交互（L）", labelEn: "Hug / Interact (L)", group: "Cereza" },
+  { id: "ZL", label: "魔女脉冲 / 荆棘（ZL）", labelEn: "Witch Pulse / Thorns (ZL)", group: "Cereza" },
+  { id: "STICK_L", label: "按下左摇杆（L3）", labelEn: "Press left stick (L3)", group: "Cereza" },
+  { id: "ZR", label: "Cheshire 攻击（ZR）", labelEn: "Cheshire attack (ZR)", group: "Cheshire" },
+  { id: "R", label: "元素技能（R）", labelEn: "Elemental skill (R)", group: "Cheshire" },
+  { id: "STICK_R", label: "按下右摇杆（R3）", labelEn: "Press right stick (R3)", group: "Cheshire" },
+  { id: "A", label: "确认 / A", labelEn: "Confirm / A", group: "通用与系统" },
+  { id: "B", label: "取消 / B", labelEn: "Cancel / B", group: "通用与系统" },
+  { id: "X", label: "动作 / X", labelEn: "Action / X", group: "通用与系统" },
+  { id: "Y", label: "动作 / Y", labelEn: "Action / Y", group: "通用与系统" },
+  { id: "PLUS", label: "暂停（Plus）", labelEn: "Pause (Plus)", group: "通用与系统" },
+  { id: "MINUS", label: "绘本 / 地图（Minus）", labelEn: "Storybook / Map (Minus)", group: "通用与系统" },
+  { id: "UP", label: "十字键上", labelEn: "D-pad up", group: "通用与系统" },
+  { id: "DOWN", label: "十字键下", labelEn: "D-pad down", group: "通用与系统" },
+  { id: "LEFT", label: "十字键左", labelEn: "D-pad left", group: "通用与系统" },
+  { id: "RIGHT", label: "十字键右", labelEn: "D-pad right", group: "通用与系统" },
 ];
 
-export const GAMEPAD_CONTROLS: { id: GamepadControl; label: string }[] = [
-  { id: "south", label: "下方面键（Xbox A）" },
-  { id: "east", label: "右侧面键（Xbox B）" },
-  { id: "west", label: "左侧面键（Xbox X）" },
-  { id: "north", label: "上方面键（Xbox Y）" },
-  { id: "lb", label: "LB" },
-  { id: "rb", label: "RB" },
-  { id: "lt", label: "LT" },
-  { id: "rt", label: "RT" },
-  { id: "ls", label: "左摇杆按下（L3）" },
-  { id: "rs", label: "右摇杆按下（R3）" },
-  { id: "back", label: "Back / View" },
-  { id: "start", label: "Start / Menu" },
-  { id: "up", label: "十字键上" },
-  { id: "down", label: "十字键下" },
-  { id: "left", label: "十字键左" },
-  { id: "right", label: "十字键右" },
+export const GAMEPAD_CONTROLS: { id: GamepadControl; label: string; labelEn: string }[] = [
+  { id: "south", label: "下方面键（Xbox A）", labelEn: "Bottom face button (Xbox A)" },
+  { id: "east", label: "右侧面键（Xbox B）", labelEn: "Right face button (Xbox B)" },
+  { id: "west", label: "左侧面键（Xbox X）", labelEn: "Left face button (Xbox X)" },
+  { id: "north", label: "上方面键（Xbox Y）", labelEn: "Top face button (Xbox Y)" },
+  { id: "lb", label: "LB", labelEn: "LB" },
+  { id: "rb", label: "RB", labelEn: "RB" },
+  { id: "lt", label: "LT", labelEn: "LT" },
+  { id: "rt", label: "RT", labelEn: "RT" },
+  { id: "ls", label: "左摇杆按下（L3）", labelEn: "Left stick press (L3)" },
+  { id: "rs", label: "右摇杆按下（R3）", labelEn: "Right stick press (R3)" },
+  { id: "back", label: "Back / View", labelEn: "Back / View" },
+  { id: "start", label: "Start / Menu", labelEn: "Start / Menu" },
+  { id: "up", label: "十字键上", labelEn: "D-pad up" },
+  { id: "down", label: "十字键下", labelEn: "D-pad down" },
+  { id: "left", label: "十字键左", labelEn: "D-pad left" },
+  { id: "right", label: "十字键右", labelEn: "D-pad right" },
 ];
 
 const KEYBOARD_DEFAULTS: Record<KeyboardAction, [string, string]> = {
@@ -314,10 +316,27 @@ export function clearGamepadControl(profile: InputProfile, action: GamepadAction
   return next;
 }
 
-export function keyLabel(token: string): string {
-  if (!token) return "未绑定";
+export function keyLabel(token: string, language: "zh" | "en" = "zh"): string {
+  if (!token) return language === "en" ? "Unbound" : "未绑定";
   if (token.startsWith("Key") && token.length === 4) return token.slice(3);
   if (token.startsWith("Digit") && token.length === 6) return token.slice(5);
+  if (language === "en") {
+    const english: Record<string, string> = {
+      Mouse1: "Left mouse",
+      Mouse2: "Right mouse",
+      Mouse3: "Middle mouse",
+      Mouse4: "Mouse side 4",
+      Mouse5: "Mouse side 5",
+      NumpadAdd: "Numpad +",
+      NumpadSubtract: "Numpad -",
+      NumpadMultiply: "Numpad *",
+      NumpadDivide: "Numpad /",
+      NumpadDecimal: "Numpad .",
+      NumpadEnter: "Numpad Enter",
+    };
+    if (english[token]) return english[token];
+    if (token.startsWith("Numpad")) return `Numpad ${token.slice(6)}`;
+  }
   const labels: Record<string, string> = {
     ArrowLeft: "←",
     ArrowUp: "↑",
@@ -351,9 +370,10 @@ export function keyLabel(token: string): string {
   return token;
 }
 
-export function gamepadControlLabel(control: GamepadControl | null): string {
-  if (!control) return "未绑定";
-  return GAMEPAD_CONTROLS.find((item) => item.id === control)?.label ?? control;
+export function gamepadControlLabel(control: GamepadControl | null, language: "zh" | "en" = "zh"): string {
+  if (!control) return language === "en" ? "Unbound" : "未绑定";
+  const item = GAMEPAD_CONTROLS.find((entry) => entry.id === control);
+  return (language === "en" ? item?.labelEn : item?.label) ?? control;
 }
 
 export function gamepadControlForButtonIndex(index: number): GamepadControl | null {

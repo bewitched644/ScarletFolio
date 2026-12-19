@@ -1,23 +1,12 @@
 import { useLauncherStore } from "../store/launcher";
+import { useCopy } from "../useCopy";
 import { Icon } from "./Icon";
-
-const PROJECT_FACTS = [
-  ["核心底座", "ScarletNX 自维护 NX-only 构建"],
-  ["启动器", "Tauri 2 + React 19 独立绘本入口"],
-  ["已接入", "书页预热、存档备份、图形设置与自定义输入"],
-  ["版权边界", "不含游戏本体、密钥与 recompiled 产物，请自备合法文件"],
-] as const;
-
-const SUPPORT_NOTES = [
-  "如果有问题，请通过微信或 QQ 交流群联系。",
-  "B站是唯一官方频道，本项目没有在其他任何平台发布。",
-  "本项目免费，如果有人倒卖请举报。",
-  "如果给你带来乐趣，可以支持。",
-] as const;
 
 export function AboutPage() {
   const setPage = useLauncherStore((state) => state.setPage);
   const setActiveMenu = useLauncherStore((state) => state.setActiveMenu);
+  const copy = useCopy();
+  const text = copy.about;
 
   return (
     <div className="about-doc">
@@ -30,26 +19,23 @@ export function AboutPage() {
             setActiveMenu("continue");
           }}
         >
-          <Icon name="back" size={15} /> 返回
+          <Icon name="back" size={15} /> {copy.common.back}
         </button>
         <div>
-          <span>Afterword</span>
-          <h2>卷末手记</h2>
+          <span>{text.eyebrow}</span>
+          <h2>{text.title}</h2>
         </div>
       </header>
 
       <div className="about-doc__body">
         <section className="about-doc__block">
-          <span className="about-doc__kicker">关于项目</span>
-          <h3>一本慢慢装订起来的故事书</h3>
-          <p className="about-doc__lead">
-            ScarletFolio 是基于 ScarletNX 架构开发的《Bayonetta Origins: Cereza and the Lost Demon》Windows
-            适配与启动器项目，把运行、设置、存档与自定义输入装进同一个绘本风入口。
-          </p>
+          <span className="about-doc__kicker">{text.aboutProject}</span>
+          <h3>{text.heading}</h3>
+          <p className="about-doc__lead">{text.lead}</p>
           <div className="about-doc__facts">
-            {PROJECT_FACTS.map(([label, value]) => (
+            {text.facts.map(([label, value]) => (
               <p key={label}>
-                <b>{label}：</b>
+                <b>{label}{copy.about.eyebrow === "Colophon" ? ": " : "："}</b>
                 <span>{value}</span>
               </p>
             ))}
@@ -57,26 +43,26 @@ export function AboutPage() {
         </section>
 
         <section className="about-doc__block about-doc__block--author">
-          <span className="about-doc__kicker">作者与支持</span>
+          <span className="about-doc__kicker">{text.authorSupport}</span>
           <figure className="about-doc__author-banner">
-            <img src="/about-author-card.svg" alt="作者旧时尘与土的 ScarletFolio 作者名片" draggable={false} />
+            <img src="/about-author-card.svg" alt={text.authorAlt} draggable={false} />
           </figure>
           <div className="about-doc__contacts">
             <p>
-              <span>作者</span>
+              <span>{text.authorLabel}</span>
               <b>旧时尘与土</b>
             </p>
             <p>
-              <span>微信</span>
+              <span>{text.wechatLabel}</span>
               <b>tianyu-game</b>
             </p>
             <p>
-              <span>QQ 交流群</span>
+              <span>{text.qqLabel}</span>
               <b>362857148</b>
             </p>
           </div>
           <div className="about-doc__notes">
-            {SUPPORT_NOTES.map((note) => (
+            {text.notes.map((note) => (
               <p key={note}>
                 <i aria-hidden="true">✦</i>
                 <span>{note}</span>
@@ -87,7 +73,7 @@ export function AboutPage() {
 
         <p className="about-doc__license">
           <Icon name="shield" size={14} />
-          <span>ScarletNX 与自维护代码：GPL-3.0-or-later · 游戏内容归各自权利人所有。</span>
+          <span>{text.license}</span>
         </p>
       </div>
     </div>
