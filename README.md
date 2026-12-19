@@ -8,9 +8,9 @@ This repository contains source code, build configuration, and licenses only. Ga
 
 ## Download the runtime
 
-The [`v0.5.4-r1` public runtime](https://github.com/bewitched644/ScarletFolio/releases/tag/v0.5.4-r1) provides Windows x64 prebuilt programs, corresponding source code, a per-file checksum manifest, and a SHA-256 checksum for the ZIP archive. It contains only original vector artwork and a generic icon that can be publicly redistributed. It does not contain the game, keys, recompiled output, or user caches. See the Release notes for the full contents and launch instructions.
+The [`v0.6.1` public runtime](https://github.com/bewitched644/ScarletFolio/releases/tag/v0.6.1) provides Windows x64 prebuilt programs, corresponding source code, a per-file checksum manifest, and a SHA-256 checksum for the ZIP archive. It contains only original vector artwork and a generic icon that can be publicly redistributed. It does not contain the game, keys, recompiled output, or user caches. See the Release notes for the full contents and launch instructions.
 
-The repository's `main` branch contains newer launcher source, currently version `0.6.1`. The linked prebuilt runtime remains the latest publicly packaged binary release; rebuild from source with [`BUILDING.md`](BUILDING.md) to use the newer launcher features.
+The runtime and the repository's `main` branch correspond to launcher version `0.6.1`, including the bilingual interface and one-time system-language suggestion. The earlier `v0.5.4-r1` public runtime remains available as a historical release.
 
 ## Project name
 

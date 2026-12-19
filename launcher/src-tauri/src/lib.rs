@@ -831,6 +831,56 @@ fn parse_setup_progress(text: &str) -> (u32, u32, String) {
 }
 
 #[tauri::command]
+fn get_system_languages() -> Vec<String> {
+    #[cfg(windows)]
+    {
+        use windows::core::PWSTR;
+        use windows::Win32::Globalization::{
+            GetUserDefaultLocaleName, GetUserPreferredUILanguages, MUI_LANGUAGE_NAME,
+        };
+
+        unsafe {
+            let mut count = 0u32;
+            let mut length = 0u32;
+            if GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, None, &mut length)
+                .is_ok()
+                && length > 0
+            {
+                let mut buffer = vec![0u16; length as usize];
+                let mut actual = length;
+                if GetUserPreferredUILanguages(
+                    MUI_LANGUAGE_NAME,
+                    &mut count,
+                    Some(PWSTR(buffer.as_mut_ptr())),
+                    &mut actual,
+                )
+                .is_ok()
+                {
+                    let languages: Vec<String> = buffer
+                        .split(|unit| *unit == 0)
+                        .take_while(|part| !part.is_empty())
+                        .map(String::from_utf16_lossy)
+                        .collect();
+                    if !languages.is_empty() {
+                        return languages;
+                    }
+                }
+            }
+
+            // Fallback for unusually restricted MUI configurations.
+            let mut fallback = [0u16; 85];
+            let actual = GetUserDefaultLocaleName(&mut fallback);
+            if actual > 1 {
+                return vec![String::from_utf16_lossy(
+                    &fallback[..(actual as usize - 1).min(fallback.len())],
+                )];
+            }
+        }
+    }
+    Vec::new()
+}
+
+#[tauri::command]
 fn get_status(state: State<'_, LauncherState>) -> LauncherStatus {
     let paths = ProjectPaths::discover();
     let runtime_exists = paths.main_runtime.is_file();
@@ -1079,6 +1129,7 @@ fn cancel_shader_prepare(state: State<'_, LauncherState>) -> Result<String, Stri
 #[tauri::command]
 fn pick_setup_path(
     kind: String,
+    language: Option<String>,
     window: tauri::WebviewWindow,
 ) -> Result<String, String> {
     use windows::core::{w, HSTRING};
@@ -1092,10 +1143,14 @@ fn pick_setup_path(
         FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
     };
 
-    let (title, folder) = match kind.as_str() {
-        "game-file" => ("选择《魔女起源》游戏文件", false),
-        "game-folder" => ("选择已经解包的游戏目录（包含 exefs / romfs）", true),
-        "keys-file" => ("选择 prod.keys（可稍后再选）", false),
+    let english = language.as_deref() == Some("en");
+    let (title, folder) = match (kind.as_str(), english) {
+        ("game-file", true) => ("Choose a Bayonetta Origins game file", false),
+        ("game-folder", true) => ("Choose an unpacked game folder (with exefs / romfs)", true),
+        ("keys-file", true) => ("Choose prod.keys (optional)", false),
+        ("game-file", false) => ("选择《魔女起源》游戏文件", false),
+        ("game-folder", false) => ("选择已经解包的游戏目录（包含 exefs / romfs）", true),
+        ("keys-file", false) => ("选择 prod.keys（可稍后再选）", false),
         _ => return Err("未知的文件选择类型".to_string()),
     };
 
@@ -1132,8 +1187,19 @@ fn pick_setup_path(
         if folder {
             options |= FOS_PICKFOLDERS;
         } else if kind == "game-file" {
-            dialog
-                .SetFileTypes(&[
+            let filters = if english {
+                [
+                    COMDLG_FILTERSPEC {
+                        pszName: w!("Switch game files (*.xci;*.nsp;*.xcz;*.nsz;*.dxci;*.dnsp;*.nro)"),
+                        pszSpec: w!("*.xci;*.nsp;*.xcz;*.nsz;*.dxci;*.dnsp;*.nro"),
+                    },
+                    COMDLG_FILTERSPEC {
+                        pszName: w!("All files (*.*)"),
+                        pszSpec: w!("*.*"),
+                    },
+                ]
+            } else {
+                [
                     COMDLG_FILTERSPEC {
                         pszName: w!("Switch 游戏文件 (*.xci;*.nsp;*.xcz;*.nsz;*.dxci;*.dnsp;*.nro)"),
                         pszSpec: w!("*.xci;*.nsp;*.xcz;*.nsz;*.dxci;*.dnsp;*.nro"),
@@ -1142,11 +1208,25 @@ fn pick_setup_path(
                         pszName: w!("所有文件 (*.*)"),
                         pszSpec: w!("*.*"),
                     },
-                ])
+                ]
+            };
+            dialog
+                .SetFileTypes(&filters)
                 .map_err(|error| format!("无法设置游戏文件筛选器：{error}"))?;
         } else {
-            dialog
-                .SetFileTypes(&[
+            let filters = if english {
+                [
+                    COMDLG_FILTERSPEC {
+                        pszName: w!("Switch keys (*.keys)"),
+                        pszSpec: w!("*.keys"),
+                    },
+                    COMDLG_FILTERSPEC {
+                        pszName: w!("All files (*.*)"),
+                        pszSpec: w!("*.*"),
+                    },
+                ]
+            } else {
+                [
                     COMDLG_FILTERSPEC {
                         pszName: w!("Switch 密钥 (*.keys)"),
                         pszSpec: w!("*.keys"),
@@ -1155,7 +1235,10 @@ fn pick_setup_path(
                         pszName: w!("所有文件 (*.*)"),
                         pszSpec: w!("*.*"),
                     },
-                ])
+                ]
+            };
+            dialog
+                .SetFileTypes(&filters)
                 .map_err(|error| format!("无法设置密钥文件筛选器：{error}"))?;
         }
         dialog
@@ -1662,6 +1745,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            get_system_languages,
             get_status,
             list_saves,
             backup_save,
@@ -1688,6 +1772,15 @@ mod tests {
         let log = "83250 functions\n  compiled block 1/80: first\n  compiled block 49/80: middle\n  done\n";
         let (done, total, _) = parse_setup_progress(log);
         assert_eq!((done, total), (49, 80));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn reads_preferred_ui_languages() {
+        let languages = get_system_languages();
+        println!("preferred UI languages: {languages:?}");
+        assert!(!languages.is_empty(), "Windows should expose at least one preferred UI language");
+        assert!(languages.iter().all(|locale| !locale.trim().is_empty()));
     }
 }
 
