@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
- * Portions adapted from Storybook 0.1.6 games/storybook/runtime/game_shim_eh.c
+ * Portions adapted from Storybook 0.1.7 games/storybook/runtime/game_shim_eh.c
  * and scene_step.h. This file is a ScarletNX hook-module library, not Storybook code.
  */
 #include "nx/nn/snx_hook_module.h"
@@ -19,21 +19,40 @@
 #define SB_UI_ORTHO_PTR_OFF 0x50CF800ULL
 #define SB_GRAPHICS_DEVICE_PTR_OFF 0x50CDCD0ULL
 #define SB_WIDE_DISPATCH_OFF 0x119D2B0ULL
+#define SB_GLOBAL_STEP_OFF 0x1D5BBD8ULL
+
+enum { COUNTER_TIME_DELAY, COUNTER_TIME_FREEZE, COUNTER_REPEAT, COUNTER_RUMBLE_0, COUNTER_RUMBLE_1, COUNTER_RUMBLE_2, COUNTER_RUMBLE_3, COUNTER_COUNT };
 
 static const SnxHookHost* g_host;
 static uint64_t g_main_base;
 static float g_aspect;
 static int g_target_fps = 30;
+static int g_cutscene_fps = 30;
+static int g_fps_uncap;
 static int g_one_pass;
 static int g_fps_forced;
 static int g_half;
 static int g_was_fixed;
 static float g_owed;
-static int g_logged_clock;
+static int g_rendered_handheld;
 static int g_logged_aspect;
 static int g_logged_gfx;
 static int g_logged_device;
 static int g_clock_debug;
+static int32_t g_counter_result[COUNTER_COUNT];
+static int g_counter_logged[COUNTER_COUNT];
+static volatile uint64_t g_fc_updates;
+static float g_fc_stable[256];
+static uint64_t g_fc_due_table[256];
+
+typedef struct {
+    uint64_t key, field, last_update, last_output;
+    int64_t now, carry;
+    float stable;
+} FcCounter;
+
+#define FC_COUNTERS 4096
+static FcCounter g_fc_counters[FC_COUNTERS];
 
 static uint64_t guest_addr(uint64_t offset) { return g_main_base ? g_main_base + offset : 0; }
 
@@ -82,6 +101,99 @@ static int scene_second(int* half, int one) {
     int second = one && *half;
     *half = one && !*half;
     return second;
+}
+
+/* Storybook 0.1.7 keeps title/menu/fixed-step cutscenes at the console's 30 fps unless cutscene_fps=60 is requested. */
+static int should_force_cutscene(int target_fps, int cutscene_fps, int cutscene_fixed) {
+    return target_fps >= 60 && (cutscene_fps == 60 || target_fps > 60) && cutscene_fixed;
+}
+
+/* Storybook 0.1.7 lifter/fps.rs + game_shim_eh.c fps_ci: distribute whole 60 Hz frames due across updates of the
+ * real-time clock. Only the integer counter sites listed in the game's fps_counters.txt are used by Origins. */
+static uint64_t fc_hash(uint64_t a) {
+    a ^= a >> 33;
+    a *= 0xff51afd7ed558ccdULL;
+    a ^= a >> 33;
+    return a;
+}
+
+static FcCounter* fc_find(uint64_t key, uint64_t field) {
+    uint64_t h = fc_hash(key * 0x9E3779B97F4A7C15ULL ^ field);
+    FcCounter* victim = NULL;
+    for (int i = 0; i < 8; i++) {
+        FcCounter* r = &g_fc_counters[(h + (uint64_t)i) % FC_COUNTERS];
+        uint64_t k = __atomic_load_n(&r->key, __ATOMIC_ACQUIRE);
+        if (k == key && r->field == field) return r;
+        if (!k) {
+            if (__atomic_compare_exchange_n(&r->key, &k, key, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+                r->field = field;
+                r->last_update = ~0ULL;
+                r->now = r->carry = 0;
+                return r;
+            }
+            if (k == key && r->field == field) return r;
+            continue;
+        }
+        if (!victim || r->last_update < victim->last_update) victim = r;
+    }
+    victim->key = key;
+    victim->field = field;
+    victim->last_update = ~0ULL;
+    victim->now = victim->carry = 0;
+    return victim;
+}
+
+static int64_t fc_visit(uint64_t key, uint64_t field, FcCounter** found) {
+    uint64_t n = __atomic_load_n(&g_fc_updates, __ATOMIC_ACQUIRE);
+    uint64_t cumulative = g_fc_due_table[n & 255];
+    FcCounter* r = fc_find(key, field);
+    int64_t due;
+    if (r->last_update == n) {
+        due = r->now;
+    } else {
+        if (r->last_update == n - 1) {
+            due = (int64_t)(cumulative - r->last_output);
+            if (due < 0) due = 0;
+            if (due > 4) due = 4;
+            due += r->carry;
+        } else {
+            due = 1;
+        }
+        r->carry = 0;
+        if (due > 8) {
+            r->carry = due - 8;
+            due = 8;
+        }
+        r->now = due;
+    }
+    r->last_output = cumulative;
+    r->last_update = n;
+    *found = r;
+    return due;
+}
+
+static void fc_limit(FcCounter* r, int64_t* due, int64_t keep) {
+    if (*due > keep) {
+        r->carry += *due - keep;
+        if (r->carry > 8) r->carry = 8;
+        *due = keep;
+    }
+}
+
+static uint32_t fps_ci(uint64_t key, uint64_t field, uint32_t loaded, int factor, int sign) {
+    if (!g_fps_uncap || !g_fc_updates) return (uint32_t)factor;
+    FcCounter* r = NULL;
+    int64_t due = fc_visit(key, field, &r);
+    int32_t before = (int32_t)loaded;
+    if (sign < 0 && before == 0) {
+        r->carry = 0;
+        return (uint32_t)factor;
+    }
+    if (sign < 0)
+        fc_limit(r, &due, before > factor ? 1 + (before - factor) / factor : 1);
+    else
+        fc_limit(r, &due, 1);
+    return (uint32_t)(factor * due);
 }
 
 static double approximate_tan(double x) {
@@ -140,6 +252,14 @@ static double aspect_mem_scale(void) {
     return g_aspect > 16.0f / 9.0f ? (double)g_aspect * 9.0 / 16.0 : (16.0 / 9.0) / (double)g_aspect;
 }
 
+/* Camera and UI use the aspect of the dimensions actually selected for docked/handheld rendering. */
+static float rendered_aspect(void) {
+    if (g_aspect <= 0.0f) return 0.0f;
+    uint32_t w = 0, h = 0;
+    aspect_dims(g_rendered_handheld, &w, &h);
+    return (w > 0 && h > 0) ? (float)((double)w / (double)h) : g_aspect;
+}
+
 static void frame_clock(const SnxHookHost* host, SnxHookCpu* cpu) {
     static int last_mode = -1;
     uint64_t obj = host->reg(cpu, 0);
@@ -173,13 +293,16 @@ static void frame_clock(const SnxHookHost* host, SnxHookCpu* cpu) {
     memcpy(&s0, vector, sizeof s0);
     int cutscene_fixed = fixed && s0 == 1.0f && (flags & 0x50000000u) == 0x50000000u;
     int load_fixed = fixed && s0 == 4.0f;
-    g_fps_forced = g_target_fps >= 60 && cutscene_fixed;
+    g_fps_forced = should_force_cutscene(g_target_fps, g_cutscene_fps, cutscene_fixed);
     g_one_pass = g_fps_forced;
 
     int mode = load_fixed ? 2 : cutscene_fixed ? (g_fps_forced ? 3 : 1) : fixed ? 4 : 0;
-    if (mode != last_mode && !g_logged_clock) {
-        host->log(SNX_HOOK_LOG_INFO, "origins_tuning: FPS clock mode=%d, target=%d fps", mode, g_target_fps);
-        g_logged_clock = 1;
+    if (mode != last_mode) {
+        static const char* const mode_names[] = {"gameplay measured", "cutscene fixed 30fps", "loading 15fps",
+                                                "cutscene fixed unlocked", "stock fixed"};
+        host->log(SNX_HOOK_LOG_INFO,
+                  "origins_tuning: FPS clock mode=%d (%s), target=%d fps, cutscene=%d fps, uncap=%d", mode,
+                  mode_names[mode], g_target_fps, g_cutscene_fps, g_fps_uncap);
         last_mode = mode;
     }
 
@@ -202,7 +325,7 @@ static void frame_clock(const SnxHookHost* host, SnxHookCpu* cpu) {
     if (cutscene_fixed) {
         float v = rdf32(cpu, obj + 272);
         float ms = rdf32(cpu, obj + 288);
-        float even = g_one_pass ? 0.5f : 1.0f;
+        float even = g_one_pass ? (g_fps_uncap ? 30.0f / (float)g_target_fps : 0.5f) : 1.0f;
         float due = (ms > 0.0f && ms == ms) ? ms / (1000.0f / 30.0f) : even;
         if (!g_was_fixed || (flags & 0x4001u)) {
             g_owed = 0.0f;
@@ -211,15 +334,58 @@ static void frame_clock(const SnxHookHost* host, SnxHookCpu* cpu) {
         float k = scene_step(&g_owed, due, even);
         v *= g_one_pass ? (2.0f * k) : k;
         wrf32(cpu, obj + 272, v);
+    } else if (load_fixed && g_fps_uncap) {
+        float ms = rdf32(cpu, obj + 288);
+        float per = rdf32(cpu, obj + 284);
+        if (per > 0.0f && ms > 0.0f && ms == ms) {
+            float v = ms / per;
+            if (v < 0.01f) v = 0.01f;
+            if (v > 4.0f) v = 4.0f;
+            wrf32(cpu, obj + 272, v);
+        }
     }
     g_was_fixed = cutscene_fixed;
+
+    /* Above 60 FPS Storybook 0.1.7 lowers the measured gameplay step floor and leaves the native global override alone. */
+    if (!fixed && g_fps_uncap) {
+        float override = rdf32(cpu, guest_addr(SB_GLOBAL_STEP_OFF));
+        float ms = rdf32(cpu, obj + 288);
+        float per = rdf32(cpu, obj + 284);
+        if (!(override > 0.0f) && per > 0.0f && ms == ms) {
+            float step = ms / per;
+            if (step < 0.01f) step = 0.01f;
+            if (step > 2.0f) step = 2.0f;
+            wrf32(cpu, obj + 272, step);
+            wrf32(cpu, obj + 276, 0.0f);
+        }
+    }
+
+    /* Publish this update's step for the frame-locked integer counters (Storybook 0.1.7 h_frame_clock). */
+    {
+        static double accumulated;
+        static uint64_t cumulative;
+        float step = rdf32(cpu, obj + 272);
+        accumulated += (step > 0.0f && step == step) ? (double)step : 0.0;
+        int whole = (int)(accumulated + 1e-6);
+        if (whole > 4) {
+            whole = 4;
+            accumulated = 4.0;
+        }
+        accumulated -= whole;
+        if (accumulated < 0.0) accumulated = 0.0;
+        cumulative += (uint64_t)whole;
+        uint64_t next_index = (g_fc_updates + 1) & 255;
+        g_fc_due_table[next_index] = cumulative;
+        g_fc_stable[next_index] = (step > 0.0f && step == step) ? step : 1.0f;
+    }
+    __atomic_store_n(&g_fc_updates, g_fc_updates + 1, __ATOMIC_RELEASE);
 }
 
 static void apply_ui_ortho(SnxHookCpu* cpu, uint64_t base) {
     if (g_aspect <= 0.0f) return;
     if (!base) return;
     uint32_t dw = 0, dh = 0;
-    aspect_dims(0, &dw, &dh);
+    aspect_dims(g_rendered_handheld, &dw, &dh);
     double ra = dh ? (double)dw / (double)dh : (double)g_aspect;
     float l = 0.0f, r = 1280.0f, t = 0.0f, b = 720.0f;
     if (ra > 16.0 / 9.0 + 1e-4) {
@@ -266,15 +432,76 @@ static void main_pass(const SnxHookHost* host, SnxHookCpu* cpu) {
     host->run_original(cpu);
 }
 
+/* The seven store sites listed by Storybook 0.1.7 games/storybook/lifter/fps_counters.txt. The launcher's pchtxt sends
+ * their +/-1 instruction and following flag-dependent branch(es) through the same routed RET used by wide sites. */
+static void counter_op(const SnxHookHost* host, SnxHookCpu* cpu, int id, uint64_t store_off, uint32_t base_reg,
+                       uint64_t field_off, uint32_t src_reg, uint32_t dst_reg, int sign) {
+    uint32_t loaded = (uint32_t)host->reg(cpu, src_reg);
+    uint64_t field = host->reg(cpu, base_reg) + field_off;
+    uint32_t due = fps_ci(guest_addr(store_off), field, loaded, 1, sign);
+    uint32_t result = sign > 0 ? loaded + due : loaded - due;
+    host->set_reg(cpu, dst_reg, result);
+    g_counter_result[id] = (int32_t)result;
+    if (g_fps_uncap && !g_counter_logged[id]) {
+        static const char* const names[COUNTER_COUNT] = {"hit-stop delay", "hit-stop freeze", "input repeat",
+                                                         "rumble blend 0", "rumble blend 1", "rumble blend 2",
+                                                         "rumble blend 3"};
+        host->log(SNX_HOOK_LOG_INFO, "origins_tuning: frame counter %s loaded=%d due=%u result=%d", names[id],
+                  (int32_t)loaded, due, (int32_t)result);
+        g_counter_logged[id] = 1;
+    }
+}
+
+static void counter_branch(const SnxHookHost* host, SnxHookCpu* cpu, int id, int condition, uint64_t target_off) {
+    if (condition) host->set_reg(cpu, 30, guest_addr(target_off));
+    /* Otherwise x30 is already the patched branch's fall-through address. */
+    (void)id;
+}
+
 static void wide_site_dispatch(const SnxHookHost* host, SnxHookCpu* cpu) {
     uint64_t site_ret = host->reg(cpu, 30);
-    if (site_ret == guest_addr(0x15572FCULL)) {
+    if (site_ret == guest_addr(0x146F454ULL)) {
+        counter_op(host, cpu, COUNTER_TIME_DELAY, 0x146F458ULL, 14, 0x38, 15, 15, -1);
+    } else if (site_ret == guest_addr(0x146F458ULL)) {
+        counter_branch(host, cpu, COUNTER_TIME_DELAY, g_counter_result[COUNTER_TIME_DELAY] < 0, 0x146F4D8ULL);
+    } else if (site_ret == guest_addr(0x146F4E0ULL)) {
+        counter_op(host, cpu, COUNTER_TIME_FREEZE, 0x146F4E0ULL, 14, 0x34, 15, 15, -1);
+    } else if (site_ret == guest_addr(0x146F4E8ULL)) {
+        counter_branch(host, cpu, COUNTER_TIME_FREEZE, g_counter_result[COUNTER_TIME_FREEZE] > 0, 0x146F508ULL);
+    } else if (site_ret == guest_addr(0x1530BE4ULL)) {
+        counter_op(host, cpu, COUNTER_REPEAT, 0x1530BE4ULL, 19, 0x30, 9, 9, 1);
+    } else if (site_ret == guest_addr(0x1530C6CULL)) {
+        counter_op(host, cpu, COUNTER_RUMBLE_0, 0x1530C70ULL, 19, 0x48, 8, 9, -1);
+    } else if (site_ret == guest_addr(0x1530C70ULL)) {
+        counter_branch(host, cpu, COUNTER_RUMBLE_0, g_counter_result[COUNTER_RUMBLE_0] < 0, 0x1530CA0ULL);
+    } else if (site_ret == guest_addr(0x1530C78ULL)) {
+        counter_branch(host, cpu, COUNTER_RUMBLE_0, g_counter_result[COUNTER_RUMBLE_0] != 0, 0x1530CB8ULL);
+    } else if (site_ret == guest_addr(0x1530D08ULL)) {
+        counter_op(host, cpu, COUNTER_RUMBLE_1, 0x1530D0CULL, 19, 0x60, 9, 10, -1);
+    } else if (site_ret == guest_addr(0x1530D0CULL)) {
+        counter_branch(host, cpu, COUNTER_RUMBLE_1, g_counter_result[COUNTER_RUMBLE_1] < 0, 0x1530D20ULL);
+    } else if (site_ret == guest_addr(0x1530D14ULL)) {
+        counter_branch(host, cpu, COUNTER_RUMBLE_1, g_counter_result[COUNTER_RUMBLE_1] != 0, 0x1530D34ULL);
+    } else if (site_ret == guest_addr(0x1530D84ULL)) {
+        counter_op(host, cpu, COUNTER_RUMBLE_2, 0x1530D88ULL, 19, 0x78, 9, 10, -1);
+    } else if (site_ret == guest_addr(0x1530D88ULL)) {
+        counter_branch(host, cpu, COUNTER_RUMBLE_2, g_counter_result[COUNTER_RUMBLE_2] < 0, 0x1530D9CULL);
+    } else if (site_ret == guest_addr(0x1530D90ULL)) {
+        counter_branch(host, cpu, COUNTER_RUMBLE_2, g_counter_result[COUNTER_RUMBLE_2] != 0, 0x1530DB0ULL);
+    } else if (site_ret == guest_addr(0x1530E00ULL)) {
+        counter_op(host, cpu, COUNTER_RUMBLE_3, 0x1530E04ULL, 19, 0x90, 9, 10, -1);
+    } else if (site_ret == guest_addr(0x1530E04ULL)) {
+        counter_branch(host, cpu, COUNTER_RUMBLE_3, g_counter_result[COUNTER_RUMBLE_3] < 0, 0x1530E14ULL);
+    } else if (site_ret == guest_addr(0x1530E0CULL)) {
+        counter_branch(host, cpu, COUNTER_RUMBLE_3, g_counter_result[COUNTER_RUMBLE_3] != 0, 0x1530E34ULL);
+    } else if (site_ret == guest_addr(0x15572FCULL)) {
         uint64_t sp = host->reg(cpu, 31);
         uint32_t w8 = (uint32_t)host->reg(cpu, 8);
+        int handheld = w8 == 720u;
+        g_rendered_handheld = handheld;
         if (g_aspect <= 0.0f) {
             wr32(cpu, sp + 0x60, w8);
         } else {
-            int handheld = w8 == 720u;
             uint32_t dw, dh, aw, ah;
             aspect_dims(0, &dw, &dh);
             aspect_dims(handheld, &aw, &ah);
@@ -285,11 +512,13 @@ static void wide_site_dispatch(const SnxHookHost* host, SnxHookCpu* cpu) {
         }
     } else if (site_ret == guest_addr(0x0FFA9D4ULL)) {
         uint32_t w26 = (uint32_t)host->reg(cpu, 26);
+        int handheld = w26 != 0u;
+        g_rendered_handheld = handheld;
         if (g_aspect <= 0.0f) {
             host->set_reg(cpu, 25, (uint32_t)(w26 == 0u ? host->reg(cpu, 8) : host->reg(cpu, 9)));
         } else {
             uint32_t w, h;
-            aspect_dims(w26 != 0u, &w, &h);
+            aspect_dims(handheld, &w, &h);
             host->set_reg(cpu, 27, w);
             host->set_reg(cpu, 25, h);
         }
@@ -358,12 +587,12 @@ static void rt_targets_init(const SnxHookHost* host, SnxHookCpu* cpu) {
 
 static void cam_proj(const SnxHookHost* host, SnxHookCpu* cpu) {
     uint64_t outer = host->reg(cpu, 0);
-    uint64_t cam = (g_aspect > 0.0f && outer) ? rd64(cpu, outer) : 0;
+    float a = rendered_aspect();
+    uint64_t cam = (a > 0.0f && outer) ? rd64(cpu, outer) : 0;
     uint32_t saved_fov = 0;
     int restore = 0;
     if (cam) {
         float current = rdf32(cpu, cam + 0x278);
-        float a = g_aspect;
         if ((current > 16.0f / 9.0f - 0.08f && current < 16.0f / 9.0f + 0.08f) ||
             (current > a - 0.08f && current < a + 0.08f)) {
             if (current > a + 1e-4f || current < a - 1e-4f) {
@@ -402,7 +631,7 @@ static const SnxHookModule k_module = {
     .abi_major = SNX_HOOK_ABI_MAJOR,
     .abi_minor = SNX_HOOK_ABI_MINOR,
     .name = "origins_tuning",
-    .what = "experimental Origins 60 FPS clock and widescreen entry hooks",
+    .what = "experimental Origins 60 FPS clock with optional 60 FPS cutscenes and widescreen entry hooks",
     .title = ORIGINS_TITLE,
     .build_id = ORIGINS_MAIN_BUILD_ID,
     .cpu_hooks = k_hooks,
@@ -415,15 +644,32 @@ SNX_HOOK_EXPORT const SnxHookModule* snx_hook_module(const SnxHookHost* host) {
     g_main_base = host->module_base ? host->module_base(NULL) : 0;
     char text[64];
     if (host->setting && host->setting("frame_rate", text, sizeof text)) {
-        g_target_fps = (int)strtol(text, NULL, 10) == 2 ? 60 : 30;
+        if ((int)strtol(text, NULL, 10) == 2) {
+            g_target_fps = 60;
+            const char* target = getenv("SB_FRAME_RATE");
+            if (!target || !*target) target = getenv("RECOMPS_TARGET_FPS");
+            if (target && *target) {
+                int value = atoi(target);
+                if (value < 60) value = 60;
+                if (value > 960) value = 960;
+                g_target_fps = value;
+            }
+            g_fps_uncap = g_target_fps > 60;
+        } else {
+            g_target_fps = 30;
+            g_fps_uncap = 0;
+        }
     }
     if (host->setting && host->setting("aspect_ratio", text, sizeof text)) {
         double value = strtod(text, NULL);
         if (value > 0.25 && value < 8.0 && !(value > 1.772 && value < 1.782)) g_aspect = (float)value;
     }
+    const char* cutscene_fps = getenv("SB_CUTSCENE_FPS");
+    g_cutscene_fps = cutscene_fps && atoi(cutscene_fps) == 60 ? 60 : 30;
     if (host->log && host->setting) {
-        host->log(SNX_HOOK_LOG_INFO, "origins_tuning configured: main base=%llx, target=%d fps, aspect=%.4f",
-                  (unsigned long long)g_main_base, g_target_fps, g_aspect);
+        host->log(SNX_HOOK_LOG_INFO,
+                  "origins_tuning configured: main base=%llx, target=%d fps, cutscene=%d fps, uncap=%d, aspect=%.4f",
+                  (unsigned long long)g_main_base, g_target_fps, g_cutscene_fps, g_fps_uncap, g_aspect);
     }
     return &k_module;
 }

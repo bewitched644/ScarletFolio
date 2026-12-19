@@ -238,8 +238,8 @@ static VkFormat astc_vk(int bw, int bh) {
 }
 /* ASTC: its blocks as they are, else decoded by compute into RGBA8, which vk/astc.c then encodes as BC7 where that
    is asked for and sampled (ASTC_AS_BC7): such a texture's image is RGBA8 until the encoder made its BC7 one between
-   frames (texture.c's vk_tex_later_frame), but where its memory is bound by tiles. HDR blocks are the error color
-   either way, as the LDR profile decodes them */
+   frames (texture.c's vk_tex_later_frame), but where its memory is bound by tiles. Invalid blocks are transparent
+   black; HDR endpoint modes decode to RGBA8 as Tegra does in LDR formats */
 static VkFmt TA(int bw, int bh, int srgb, u32 native) {
     if (native & NATIVE_ASTC) {
         VkFmt r = {(VkFormat)(astc_vk(bw, bh) + (srgb ? 1 : 0)), 16, (u8)bw, (u8)bh, 0, 0, 0, 1};

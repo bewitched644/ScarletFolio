@@ -8,9 +8,19 @@ This repository contains source code, build configuration, and licenses only. Ga
 
 ## Download the runtime
 
-The [`v0.6.1` public runtime](https://github.com/bewitched644/ScarletFolio/releases/tag/v0.6.1) provides Windows x64 prebuilt programs, corresponding source code, a per-file checksum manifest, and a SHA-256 checksum for the ZIP archive. It contains only original vector artwork and a generic icon that can be publicly redistributed. It does not contain the game, keys, recompiled output, or user caches. See the Release notes for the full contents and launch instructions.
+The [`v0.7.0` public runtime](https://github.com/bewitched644/ScarletFolio/releases/tag/v0.7.0) provides Windows x64 prebuilt programs, corresponding source code, a per-file checksum manifest, and a SHA-256 checksum for the ZIP archive. It contains only original vector artwork and a generic icon that can be publicly redistributed. It does not contain the game, keys, recompiled output, or user caches. See the Release notes for the full contents, changes since v0.6.1, and launch instructions.
 
-The runtime and the repository's `main` branch correspond to launcher version `0.6.1`, including the bilingual interface and one-time system-language suggestion. The earlier `v0.5.4-r1` public runtime remains available as a historical release.
+The runtime and the repository's `main` branch correspond to launcher version `0.7.0`. Earlier `v0.6.1` and `v0.5.4-r1` public runtimes remain available as historical releases.
+
+## Changes since v0.6.1
+
+- Frame pacing gained configurable 30–960 FPS real-time stepping, separate cutscene pacing, loading-step handling, and seven integer frame-counter integrations. The 60 FPS and widescreen paths remain experimental.
+- Widescreen entry hooks were expanded for docked and handheld render sizes, ultrawide UI orthographic scaling, camera projection, render-target sizing, and a larger 20-entry source patch for frame-counter sites.
+- The launcher's Settings → Performance page can choose **First run** or **Every launch** shader preparation. Existing users default to First run; later launches bypass the preparation page until the GPU, driver, or runtime identity changes.
+- The duplicated manual “page warm-up” entry was removed. First-run binding and local AOT compilation remain available, as does automatic shader preparation.
+- ScarletNX now shows an original ScarletFolio cache page while preparing shaders and while sealing the story at exit. Its artwork and proportional numerals are native 3840×2160/1512×312 assets, with separate Chinese and English pages that follow the launcher's current interface language.
+- Runtime and launcher sources updated for the later ScarletNX changes, including complete-pipeline preparation, background-optimization yielding, ASTC HDR colour-endpoint decoding support, and the new progress-page assets.
+- The public runtime now packages the current modified ScarletNX build instead of the older v0.6.1 runtime binary.
 
 ## Project name
 
@@ -23,7 +33,7 @@ The runtime and the repository's `main` branch correspond to launcher version `0
 - A Windows desktop launcher built with **Tauri 2, React 19, TypeScript, and Vite**.
 - A complete Simplified Chinese / English interface with a persistent title-bar switch and matching language options in Settings, covering menus, first-run setup, warm-up, saves, prompts, input capture, notifications, and known backend messages.
 - A one-time, non-blocking system-language suggestion: Windows preferred UI languages are read natively, and when the first supported language (Chinese or English) differs from the current interface, the launcher offers a switch once without forcing it. Accepting switches; keeping, ignoring, refreshing, or restarting never repeats the hint, and manual choices are never overridden.
-- Entries for page warm-up, save bookmarks, storybook settings, forest curios, and the project afterword.
+- Entries for save bookmarks, storybook settings, forest curios, and the project afterword.
 - Launch profiles for both the project's self-maintained ScarletNX `main` build and the official `nightly` build.
 - Project-root discovery through an environment variable, a directory marker, or upward traversal, so no drive letter is hard-coded.
 
@@ -34,11 +44,11 @@ The runtime and the repository's `main` branch correspond to launcher version `0
 - A one-time completion record; the guide can run again if the record is missing, invalid, or the output is damaged.
 - Keys and recompiled output remain on the user's machine. The project does not bundle, upload, or provide a way to bypass authorization for them.
 
-### Page warm-up and graphics settings
+### Automatic page warm-up and graphics settings
 
-- The page warm-up screen starts a real headless ScarletNX preparation process to compile locally recorded Shader and Pipeline caches, reporting the current stage, percentage, pipeline count, elapsed time, and cache size.
+- **First run / Every launch** controls when ScarletNX prepares locally recorded Shader and Pipeline caches. The original in-game ScarletFolio pages report real preparation and save progress.
 - Graphics and performance options cover window size, render scale, display mode, vertical synchronization, frame pacing, and the performance overlay.
-- Experimental 60 FPS frame pacing and Hor+ widescreen adaptation for 21:9, 32:9, and other ultrawide layouts.
+- Experimental 60–960 FPS pacing, cutscene step handling, and Hor+ widescreen adaptation for 21:9, 32:9, and other ultrawide layouts.
 - Warm-up covers resources already recorded on the local machine. Newly encountered scenes may still prepare additional shaders incrementally.
 
 ### Save management and input
@@ -61,10 +71,13 @@ The runtime and the repository's `main` branch correspond to launcher version `0
 ScarletFolio is still under active development and on-device validation. Implemented code should not be mistaken for a fully validated game playthrough:
 
 - The current baseline has been verified in a real save-load scene on the development machine. Combat, extended exploration, other compute paths, and first visits to every scene still need broader coverage.
-- 60 FPS, widescreen hooks, prompt replacement, and rumble scheduling are incremental or experimental features and may vary with the game version, graphics driver, or other mods.
-- Some game events currently submit only zero-amplitude rumble. The enhanced controller rumble path has not yet completed in-game closed-loop validation.
+- **Tutorial parchment is incomplete:** the “Basic Combat Knowledge” tutorial still loses large parts of its yellow book-page background and reveals the game scene behind it. GPU readback verified that the three main ASTC atlases are decoded correctly (within 1/255 of Storybook's reference decoder), so the unresolved issue is in a later texture-binding, sampling, blend, stencil/scissor, or render-target stage. This is a known bug in v0.7.0.
+- **Controller rumble:** an Xbox Elite 2 still produces no rumble during Cheshire attacks. Direct SDL/XInput vibration works and ScarletNX activates the motors, but the game submits zero-amplitude requests in this path; enhanced rumble scheduling is not fully validated in gameplay.
+- **Input prompts:** keyboard/mouse remapping is supported, but prompts remain fixed-layout SDF replacements. The `hud_main` ASTC four-image QTE prompt is not replaced, and prompt labels are not rewritten for every custom binding. The mouse-camera mapping is not yet ported to the native input path.
+- 60 FPS and above, cutscene pacing, widescreen UI projection, prompt replacement, and rumble scheduling are experimental and may vary with the game version, graphics driver, or other mods. Book's renderer-specific HUD anchoring, movie, effect, and upscaler paths have not all been ported.
+- Shader preparation covers pipelines already recorded on the machine, not a full RomFS enumeration. First visits to new scenes or effects can still compile additional pipelines; the offline BC7 texture pack is not implemented.
 - "Forest curios" is currently a placeholder clearly marked as such in the interface.
-- Page warm-up is not a full-game cache bundle. It neither deletes nor overwrites existing saves.
+- Automatic warm-up is not a full-game cache bundle. It neither deletes nor overwrites existing saves.
 
 ## Repository layout
 

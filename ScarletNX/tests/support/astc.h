@@ -9,8 +9,8 @@
 #include "common/cpu/aarch64/cpu.h"
 
 /* a w x h image of bw x bh blocks (16 bytes each, rows of whole blocks, row after row) to RGBA8 pixels, w * 4
-   bytes a row. Gives the bytes astc.comp writes: invalid blocks and HDR partitions are the LDR profile's error
-   color, opaque magenta. srgb nonzero decodes in the specification's sRGB mode, for SRGB images (LDR color
+   bytes a row. Gives the bytes astc.comp writes: invalid blocks are transparent black; HDR endpoint modes 2, 3, 7,
+   11, 14 and 15 decode to RGBA8 as Tegra does. srgb nonzero decodes in the specification's sRGB mode, for SRGB images (LDR color
    endpoints expand as (e << 8) | 0x80, and R, G and B are the top 8 bits of the interpolated value) */
 void astc_decode_image(const u8* src, u32 w, u32 h, u32 bw, u32 bh, u8* dst, int srgb);
 /* the endpoints of each partition of one block, A, R, G and B in [0, 255], as the decode makes them, and how many

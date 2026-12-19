@@ -20,7 +20,6 @@ const SETUP_MARKER_VERSION: u32 = 2;
 struct LauncherState {
     game: Mutex<Option<Child>>,
     bridge: Mutex<Option<Child>>,
-    prepare: Mutex<Option<Child>>,
     setup: Mutex<Option<SetupRun>>,
 }
 
@@ -102,12 +101,18 @@ struct SaveSnapshot {
 struct LaunchProfile {
     runtime: String,
     async_pipelines: bool,
+    #[serde(default = "default_shader_warmup")]
+    shader_warmup: String,
+    #[serde(default = "default_launcher_language")]
+    language: String,
     astc_textures: u8,
     display_mode: String,
     window_size: String,
     vsync: bool,
     frame_pacing: u8,
     frame_rate: String,
+    #[serde(default = "default_cutscene_fps")]
+    cutscene_fps: String,
     aspect_mode: String,
     resolution: f32,
     stats_overlay: bool,
@@ -119,6 +124,18 @@ struct LaunchProfile {
 
 fn default_prompt_layout() -> String {
     "xbox".to_string()
+}
+
+fn default_shader_warmup() -> String {
+    "once".to_string()
+}
+
+fn default_launcher_language() -> String {
+    "zh".to_string()
+}
+
+fn default_cutscene_fps() -> String {
+    "30".to_string()
 }
 
 #[derive(Deserialize, Default)]
@@ -299,41 +316,6 @@ mod input_profile_tests {
             .insert("B".to_string(), vec!["Space".to_string()]);
         assert!(validate_input_profile(&conflict).unwrap_err().contains("重复绑定"));
     }
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct PrepareStatus {
-    done: bool,
-    phase: String,
-    percent: u8,
-    shaders: u32,
-    pipelines_total: u32,
-    pipelines_made: u32,
-    programs_total: u32,
-    programs_done: u32,
-    files_total: u32,
-    files_seen: u32,
-    elapsed_ms: u64,
-    running: bool,
-    cache_dir: String,
-    cache_bytes: u64,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RuntimePrepareStatus {
-    done: bool,
-    phase: String,
-    percent: u8,
-    shaders: u32,
-    pipelines_total: u32,
-    pipelines_made: u32,
-    programs_total: u32,
-    programs_done: u32,
-    files_total: u32,
-    files_seen: u32,
-    elapsed_ms: u64,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -583,35 +565,6 @@ fn copy_tree(source: &Path, target: &Path) -> io::Result<()> {
         }
     }
     Ok(())
-}
-
-fn prepare_status_path(root: &Path) -> PathBuf {
-    root.join("work").join("shader-prepare-status.json")
-}
-
-fn prepare_cache_dir(paths: &ProjectPaths) -> PathBuf {
-    paths
-        .main_data
-        .join("recompiled")
-        .join(GAME_DIR)
-        .join("shader_cache")
-}
-
-fn directory_bytes(directory: &Path) -> u64 {
-    let Ok(entries) = fs::read_dir(directory) else {
-        return 0;
-    };
-    entries
-        .flatten()
-        .filter_map(|entry| entry.metadata().ok())
-        .filter(|metadata| metadata.is_file())
-        .map(|metadata| metadata.len())
-        .sum()
-}
-
-fn read_prepare_status(path: &Path) -> Option<RuntimePrepareStatus> {
-    let bytes = fs::read(path).ok()?;
-    serde_json::from_slice(&bytes).ok()
 }
 
 fn setup_marker_path(root: &Path) -> PathBuf {
@@ -886,10 +839,8 @@ fn get_status(state: State<'_, LauncherState>) -> LauncherStatus {
     let runtime_exists = paths.main_runtime.is_file();
     let dump_exists = setup_complete(&paths);
     let bridge_exists = paths.bridge.is_file();
-    let preparing = tracked_child_running(&state.prepare);
     let setting_up = tracked_setup_running(&state.setup);
-    let game_running =
-        tracked_child_running(&state.game) || (!preparing && !setting_up && process_exists("scarletnx.exe"));
+    let game_running = tracked_child_running(&state.game) || (!setting_up && process_exists("scarletnx.exe"));
 
     LauncherStatus {
         root: paths.root.to_string_lossy().to_string(),
@@ -974,156 +925,6 @@ fn open_folder(path: String) -> Result<(), String> {
     spawned
         .map(|_| ())
         .map_err(|error| format!("无法打开目录：{error}"))
-}
-
-#[tauri::command]
-fn get_prepare_status(state: State<'_, LauncherState>) -> PrepareStatus {
-    let paths = ProjectPaths::discover();
-    let status_path = prepare_status_path(&paths.root);
-    let running = tracked_child_running(&state.prepare);
-    let cache_dir = prepare_cache_dir(&paths);
-    let runtime = read_prepare_status(&status_path);
-    let fallback_phase = if running {
-        "starting"
-    } else if runtime.is_some() {
-        "interrupted"
-    } else {
-        "idle"
-    };
-
-    if let Some(status) = runtime {
-        return PrepareStatus {
-            done: status.done && !running,
-            phase: if running {
-                status.phase
-            } else if status.done {
-                "ready".to_string()
-            } else {
-                fallback_phase.to_string()
-            },
-            percent: if !running && !status.done {
-                status.percent
-            } else {
-                status.percent
-            },
-            shaders: status.shaders,
-            pipelines_total: status.pipelines_total,
-            pipelines_made: status.pipelines_made,
-            programs_total: status.programs_total,
-            programs_done: status.programs_done,
-            files_total: status.files_total,
-            files_seen: status.files_seen,
-            elapsed_ms: status.elapsed_ms,
-            running,
-            cache_dir: cache_dir.to_string_lossy().to_string(),
-            cache_bytes: directory_bytes(&cache_dir),
-        };
-    }
-
-    PrepareStatus {
-        done: false,
-        phase: fallback_phase.to_string(),
-        percent: 0,
-        shaders: 0,
-        pipelines_total: 0,
-        pipelines_made: 0,
-        programs_total: 0,
-        programs_done: 0,
-        files_total: 0,
-        files_seen: 0,
-        elapsed_ms: 0,
-        running,
-        cache_dir: cache_dir.to_string_lossy().to_string(),
-        cache_bytes: directory_bytes(&cache_dir),
-    }
-}
-
-#[tauri::command]
-fn start_shader_prepare(
-    profile: LaunchProfile,
-    state: State<'_, LauncherState>,
-) -> Result<String, String> {
-    if tracked_child_running(&state.prepare) {
-        return Err("Shader 准备已经在进行".to_string());
-    }
-    if tracked_child_running(&state.game) || process_exists("scarletnx.exe") {
-        return Err("请先关闭正在运行的游戏或准备进程".to_string());
-    }
-
-    let paths = ProjectPaths::discover();
-    if !paths.main_runtime.is_file() {
-        return Err(format!("ScarletNX 可执行文件不存在：{}", paths.main_runtime.display()));
-    }
-    if !paths.main_data.is_dir() {
-        return Err("ScarletNX 运行数据目录不存在，无法准备 Shader".to_string());
-    }
-    let marker = current_marker(&paths, false)
-        .map_err(|reason| format!("请先完成首次装订再准备 Shader：{reason}"))?;
-    let game_input = PathBuf::from(marker.source);
-    if !game_input.exists() {
-        return Err(format!(
-            "首次装订记录的游戏数据已不存在：{}",
-            game_input.display()
-        ));
-    }
-    install_origins_wide_patch(&paths)?;
-
-    let status_path = prepare_status_path(&paths.root);
-    let _ = fs::remove_file(&status_path);
-    fs::create_dir_all(paths.root.join("work"))
-        .map_err(|error| format!("无法创建日志目录：{error}"))?;
-    let diagnostic_log = fs::File::create(
-        paths.root.join("work").join("scarletnx-prepare.log"),
-    )
-        .map_err(|error| format!("无法创建准备日志：{error}"))?;
-    let diagnostic_error = diagnostic_log
-        .try_clone()
-        .map_err(|error| format!("无法复制准备日志句柄：{error}"))?;
-
-    let mut command = Command::new(&paths.main_runtime);
-    command
-        .current_dir(&paths.root)
-        .env("SCARLET_ORIGINS_PREPARE_STATUS", &status_path)
-        .arg("--data")
-        .arg(&paths.main_data)
-        .arg("--log=1")
-        .arg("--headless")
-        .arg("--vk-ext-shader-object=off")
-        .arg("--prepare-shaders=2")
-        .arg(format!("--async-pipelines={}", u8::from(profile.async_pipelines)))
-        .arg(format!("--astc-textures={}", profile.astc_textures))
-        .arg(format!("--resolution={}", profile.resolution))
-        .arg(format!("--frame-rate={}", if profile.frame_rate == "60" { 2 } else { 1 }))
-        .arg(&game_input)
-        .stdin(Stdio::null())
-        .stdout(Stdio::from(diagnostic_log))
-        .stderr(Stdio::from(diagnostic_error));
-    let hook_modules = paths.root.join("hook-modules");
-    if hook_modules.is_dir() {
-        command.arg(format!(
-            "--hook-modules-dir={}",
-            hook_modules.to_string_lossy()
-        ));
-    }
-    hide_window(&mut command);
-
-    let process = command
-        .spawn()
-        .map_err(|error| format!("Shader 准备启动失败：{error}"))?;
-    *lock_child(&state.prepare) = Some(process);
-    Ok("正在拉开书页，准备本机 Shader 缓存".to_string())
-}
-
-#[tauri::command]
-fn cancel_shader_prepare(state: State<'_, LauncherState>) -> Result<String, String> {
-    let mut slot = lock_child(&state.prepare);
-    if let Some(mut process) = slot.take() {
-        let _ = process.kill();
-        let _ = process.wait();
-        Ok("已停止准备，已完成的部分仍保留在缓存中".to_string())
-    } else {
-        Ok("当前没有正在进行的准备".to_string())
-    }
 }
 
 #[tauri::command]
@@ -1449,10 +1250,9 @@ fn start_setup_build(
         return Err("首次编译已经在进行".to_string());
     }
     if tracked_child_running(&state.game)
-        || tracked_child_running(&state.prepare)
         || (!lock_child_setup(&state).is_some() && process_exists("scarletnx.exe"))
     {
-        return Err("请先关闭正在运行的游戏、准备或编译进程".to_string());
+        return Err("请先关闭正在运行的游戏或编译进程".to_string());
     }
     let paths = ProjectPaths::discover();
     if !paths.main_runtime.is_file() {
@@ -1552,11 +1352,22 @@ fn launch_game(
     if profile.frame_pacing > 2 {
         return Err("帧节奏超出范围".to_string());
     }
-    if !["30", "60"].contains(&profile.frame_rate.as_str()) {
+    if !["30", "60", "90", "120", "144", "165", "180", "240", "360", "480", "720", "960"]
+        .contains(&profile.frame_rate.as_str())
+    {
         return Err("游戏帧率无效".to_string());
+    }
+    if !["30", "60"].contains(&profile.cutscene_fps.as_str()) {
+        return Err("过场帧率无效".to_string());
     }
     if !["window", "16:9"].contains(&profile.aspect_mode.as_str()) {
         return Err("画面比例模式无效".to_string());
+    }
+    if !["once", "always"].contains(&profile.shader_warmup.as_str()) {
+        return Err("Shader 预热模式无效".to_string());
+    }
+    if !["zh", "en"].contains(&profile.language.as_str()) {
+        return Err("界面语言无效".to_string());
     }
     if !["xbox", "keyboard", "switch"].contains(&profile.prompt_layout.as_str()) {
         return Err("按键提示布局无效".to_string());
@@ -1671,6 +1482,21 @@ fn launch_game(
         .stderr(Stdio::from(diagnostic_error));
     if profile.runtime == "main" {
         command.env("SCARLET_ORIGINS_INPUT", &input_profile_path);
+        command.env(
+            "SCARLET_FOLIO_WARMUP_MODE",
+            if profile.shader_warmup == "always" { "always" } else { "first" },
+        );
+        command.env("SCARLET_FOLIO_LANGUAGE", &profile.language);
+        command.env("SB_CUTSCENE_FPS", &profile.cutscene_fps);
+        if profile.frame_rate != "30" {
+            command.env("SB_FRAME_RATE", &profile.frame_rate);
+            command.env("RECOMPS_TARGET_FPS", &profile.frame_rate);
+        }
+        if let Ok(target_fps) = profile.frame_rate.parse::<u16>() {
+            if target_fps > 60 {
+                command.arg(format!("--fps-limit={target_fps}"));
+            }
+        }
         command
             .arg(format!("--window-width={window_width}"))
             .arg(format!("--window-height={window_height}"))
@@ -1736,12 +1562,7 @@ pub fn run() {
                 if let Some(mut run) = lock_child_setup(&state).take() {
                     let _ = run.child.kill();
                     let _ = run.child.wait();
-                }
-                let preparing = lock_child(&state.prepare).take();
-                if let Some(mut process) = preparing {
-                    let _ = process.kill();
-                    let _ = process.wait();
-                }
+                };
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -1750,9 +1571,6 @@ pub fn run() {
             list_saves,
             backup_save,
             open_folder,
-            get_prepare_status,
-            start_shader_prepare,
-            cancel_shader_prepare,
             pick_setup_path,
             get_setup_status,
             start_setup_build,

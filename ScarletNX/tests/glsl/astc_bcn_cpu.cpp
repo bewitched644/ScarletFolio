@@ -19,7 +19,7 @@ using namespace glsl;
     uvec2 block_dims;                                                                                                  \
     const leuvec4* astc_data;                                                                                          \
     leuint* bcn_words;                                                                                                 \
-    uint astc_block[39];
+    uint astc_block[55];
 #undef SNX_BCN_KIND
 #define SNX_BCN_KIND 1
 struct Bc1 : Invocation {

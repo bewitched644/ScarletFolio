@@ -18,10 +18,19 @@ int ui_picture(SnxUiList* l, float x, float y, float side);
 int ui_image(SnxUiList* l, float x, float y, float w, float h);
 /* the same, of the picture's texels u, v, uw x vh alone */
 int ui_image_part(SnxUiList* l, float x, float y, float w, float h, int u, int v, int uw, int vh);
+/* an opaque SNX_UI_PAGE_W x SNX_UI_PAGE_H RGBA8 page drawn at x, y, w x h; the image texture's one full picture */
+int ui_page(SnxUiList* l, float x, float y, float w, float h);
+void ui_page_set(const u8* rgba);
+/* a changed rectangle of the page whose rest is already in g_image; falls back to the whole page if a legacy image
+   took the texture since. rgba is the complete page and x, y, w, h its dirty rectangle in texels. */
+void ui_page_patch(const u8* rgba, int x, int y, int w, int h);
 /* the picture's texels, R G B A bytes, opaque, copied (NULL: none), under ui_lock */
 void ui_image_set(const u8* rgba);
 /* the picture for the renderer, under ui_lock: its texels, NULL for none, and version counting the pictures given */
 const u8* ui_image_get(u32* version);
+/* the rectangle changed since the renderer last confirmed a version with ui_image_sent, 0 when nothing is pending */
+int ui_image_dirty(int* x, int* y, int* w, int* h);
+void ui_image_sent(u32 version);
 
 /* The atlas, each texel the bytes R G B A (a little-endian u32) with alpha premultiplied, made when the window opens,
    the users read by then, and freed by ui_atlas_done once the renderer has it, both under ui_lock: the 8x16 font's 256

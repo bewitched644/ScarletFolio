@@ -157,6 +157,14 @@ int ui_fades(SnxUiFade fades[SNX_UI_FADES]);
 /* the picture apart from the atlas, the menu's save state thumbnail: its size */
 #define SNX_UI_IMAGE_W 320
 #define SNX_UI_IMAGE_H 180
+/* the same texture holds the full anti-aliased cache page at its native 4K size; legacy thumbnails and covers occupy
+   its top left SNX_UI_IMAGE_W x SNX_UI_IMAGE_H texels, with no change to their coordinates. Only the changed page
+   region is copied to the GPU after the full page is resident, so the 4K capacity does not make every overlay update
+   re-upload 33 MiB. */
+#define SNX_UI_PAGE_W 3840
+#define SNX_UI_PAGE_H 2160
+#define SNX_UI_IMAGE_TEX_W SNX_UI_PAGE_W
+#define SNX_UI_IMAGE_TEX_H SNX_UI_PAGE_H
 /* the controls, the stats, the showcase and the Switch's menu change on the main thread while the renderer draws them on
    its own: all under this */
 void ui_lock(void);

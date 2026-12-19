@@ -15,9 +15,11 @@ export type WindowSize =
   | "3840x1080";
 export type RenderScale = 0.4 | 0.5 | 0.6 | 0.75 | 0.8 | 1 | 1.2 | 1.6 | 2 | 2.4 | 3;
 export type FramePacing = 0 | 1 | 2;
-export type FrameRate = "30" | "60";
+export type FrameRate = "30" | "60" | "90" | "120" | "144" | "165" | "180" | "240" | "360" | "480" | "720" | "960";
+export type CutsceneFrameRate = "30" | "60";
 export type AspectMode = "window" | "16:9";
 export type PromptLayout = "xbox" | "keyboard" | "switch";
+export type ShaderWarmup = "once" | "always";
 
 export interface LauncherStatus {
   root: string;
@@ -47,34 +49,20 @@ export interface SaveSnapshot {
 export interface LaunchProfile {
   runtime: RuntimeId;
   asyncPipelines: boolean;
+  shaderWarmup: ShaderWarmup;
+  language: "zh" | "en";
   astcTextures: 0 | 1 | 2;
   displayMode: DisplayMode;
   windowSize: WindowSize;
   vsync: boolean;
   framePacing: FramePacing;
   frameRate: FrameRate;
+  cutsceneFps: CutsceneFrameRate;
   aspectMode: AspectMode;
   resolution: RenderScale;
   statsOverlay: boolean;
   promptLayout: PromptLayout;
   inputProfile: InputProfile;
-}
-
-export interface PrepareStatus {
-  done: boolean;
-  phase: "idle" | "starting" | "reading" | "translating" | "compiling" | "recording" | "ready" | "interrupted" | string;
-  percent: number;
-  shaders: number;
-  pipelinesTotal: number;
-  pipelinesMade: number;
-  programsTotal: number;
-  programsDone: number;
-  filesTotal: number;
-  filesSeen: number;
-  elapsedMs: number;
-  running: boolean;
-  cacheDir: string;
-  cacheBytes: number;
 }
 
 export interface SetupStatus {
@@ -124,7 +112,6 @@ const mockSaves: SaveSnapshot = {
   ],
 };
 
-let mockPrepareStartedAt = 0;
 let mockSetupStartedAt = 0;
 
 function mockSetupStatus(): SetupStatus {
@@ -192,84 +179,6 @@ function mockSetupStatus(): SetupStatus {
   };
 }
 
-function mockPrepareStatus(): PrepareStatus {
-  const mode = new URLSearchParams(window.location.search).get("prepare");
-  if (mode === "idle") {
-    return {
-      done: false,
-      phase: "idle",
-      percent: 0,
-      shaders: 137,
-      pipelinesTotal: 149,
-      pipelinesMade: 0,
-      programsTotal: 0,
-      programsDone: 0,
-      filesTotal: 237,
-      filesSeen: 0,
-      elapsedMs: 0,
-      running: false,
-      cacheDir: "work\\scarletnx-data-main\\recompiled\\0100CF5010FEC000\\shader_cache",
-      cacheBytes: 7_043_456,
-    };
-  }
-  if (mode === "ready" && !mockPrepareStartedAt) {
-    return {
-      done: true,
-      phase: "ready",
-      percent: 100,
-      shaders: 137,
-      pipelinesTotal: 149,
-      pipelinesMade: 149,
-      programsTotal: 0,
-      programsDone: 0,
-      filesTotal: 237,
-      filesSeen: 237,
-      elapsedMs: 163,
-      running: false,
-      cacheDir: "work\\scarletnx-data-main\\recompiled\\0100CF5010FEC000\\shader_cache",
-      cacheBytes: 7_043_456,
-    };
-  }
-  if (mode === "running" && !mockPrepareStartedAt) {
-    return {
-      done: false,
-      phase: "compiling",
-      percent: 62,
-      shaders: 137,
-      pipelinesTotal: 149,
-      pipelinesMade: 92,
-      programsTotal: 0,
-      programsDone: 0,
-      filesTotal: 237,
-      filesSeen: 237,
-      elapsedMs: 840,
-      running: true,
-      cacheDir: "work\\scarletnx-data-main\\recompiled\\0100CF5010FEC000\\shader_cache",
-      cacheBytes: 7_043_456,
-    };
-  }
-  if (!mockPrepareStartedAt) mockPrepareStartedAt = Date.now();
-  const elapsed = Date.now() - mockPrepareStartedAt;
-  const percent = Math.min(100, Math.round((elapsed / 1500) * 100));
-  const made = Math.min(149, Math.round((percent / 100) * 149));
-  return {
-    done: percent >= 100,
-    phase: percent < 18 ? "reading" : percent < 32 ? "translating" : percent < 94 ? "compiling" : "recording",
-    percent,
-    shaders: 137,
-    pipelinesTotal: 149,
-    pipelinesMade: made,
-    programsTotal: 0,
-    programsDone: 0,
-    filesTotal: 237,
-    filesSeen: Math.min(237, Math.round((percent / 30) * 237)),
-    elapsedMs: Math.min(1500, elapsed),
-    running: percent < 100,
-    cacheDir: "work\\scarletnx-data-main\\recompiled\\0100CF5010FEC000\\shader_cache",
-    cacheBytes: 7_043_456,
-  };
-}
-
 export async function fetchStatus(): Promise<LauncherStatus> {
   if (!inTauri()) return mockStatus;
   return invoke<LauncherStatus>("get_status");
@@ -301,27 +210,6 @@ export async function launchGame(profile: LaunchProfile): Promise<string> {
     return "browser-preview";
   }
   return invoke<string>("launch_game", { profile });
-}
-
-export async function fetchPrepareStatus(): Promise<PrepareStatus> {
-  if (!inTauri()) return mockPrepareStatus();
-  return invoke<PrepareStatus>("get_prepare_status");
-}
-
-export async function startShaderPrepare(profile: LaunchProfile): Promise<string> {
-  if (!inTauri()) {
-    mockPrepareStartedAt = Date.now();
-    return "正在拉开书页，准备本机 Shader 缓存";
-  }
-  return invoke<string>("start_shader_prepare", { profile });
-}
-
-export async function cancelShaderPrepare(): Promise<string> {
-  if (!inTauri()) {
-    mockPrepareStartedAt = 0;
-    return "已停止准备，已完成的部分仍保留在缓存中";
-  }
-  return invoke<string>("cancel_shader_prepare");
 }
 
 export async function fetchSetupStatus(): Promise<SetupStatus> {

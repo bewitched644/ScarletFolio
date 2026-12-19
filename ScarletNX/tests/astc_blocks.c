@@ -5,7 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#define SNX_ASTCB_MAGENTA     0xFFFF00FFu
+#define SNX_ASTCB_TRANSPARENT 0x00000000u /* invalid blocks: transparent black, as Tegra decodes them */
 /* a 4x4 LDR void extent block's colour: RGBA 0x2020, 0x4040, 0x8080, 0xFFFF */
 #define SNX_ASTCB_VOID_COLOUR 0xFF804020u
 
@@ -43,22 +43,21 @@ static const SnxAstcbBlock snx_astcb_illegal_at_each_exit[] = {
     {4, 4, {0xde, 0xc7, 0x51, 0xc7, 0x9a, 0x69, 0x83, 0xf1, 0x2d, 0xec, 0xe7, 0xe5, 0xac, 0x93, 0xce, 0x2a}},
 };
 
-/* blocks with an HDR endpoint mode in one partition: the error colour there only */
+/* blocks with an HDR endpoint mode in one partition: decoded with Storybook's Tegra-compatible HDR path */
 static const SnxAstcbExpected snx_astcb_hdr_partitions[] = {
     /* Amberlith's hdrfirst: mode 7 then mode 9, dual plane */
     {{4, 4, {0x2e, 0x4f, 0x2d, 0xfd, 0x10, 0xda, 0x68, 0xca, 0xb6, 0x76, 0x8c, 0x2b, 0xcc, 0xf2, 0x51, 0xeb}},
-     {SNX_ASTCB_MAGENTA, 0xffe5db74, SNX_ASTCB_MAGENTA, SNX_ASTCB_MAGENTA, SNX_ASTCB_MAGENTA, 0xffe0db73,
-      SNX_ASTCB_MAGENTA, SNX_ASTCB_MAGENTA, 0xffdfdb73, 0xffe3db74, SNX_ASTCB_MAGENTA, SNX_ASTCB_MAGENTA, 0xffebdc76,
-      SNX_ASTCB_MAGENTA, SNX_ASTCB_MAGENTA, SNX_ASTCB_MAGENTA}},
+     {0xffffffff, 0xffe5db74, 0xffffffff, 0xffffffff, 0xffffffff, 0xffe0db73,
+      0xffffffff, 0xffffffff, 0xffdfdb73, 0xffe3db74, 0xffffffff, 0xffffffff, 0xffebdc76,
+      0xffffffff, 0xffffffff, 0xffc8c8d0}},
     /* mode 10 then mode 7, dual plane */
     {{4, 4, {0x51, 0xac, 0x29, 0x53, 0xd8, 0x46, 0x65, 0x10, 0x12, 0xfc, 0x09, 0xdc, 0x71, 0x39, 0xd4, 0x99}},
-     {SNX_ASTCB_MAGENTA, SNX_ASTCB_MAGENTA, SNX_ASTCB_MAGENTA, SNX_ASTCB_MAGENTA, 0x663d7a06, 0xaa142806, 0x663d7a22,
+     {0xff000000, 0xff000000, 0xff000000, 0xff000000, 0x663d7a06, 0xaa142806, 0x663d7a22,
       0x2266cc22, 0x2266cc22, 0xaa142814, 0x2266cc14, 0x2266cc14, 0xaa142806, 0xaa142814, 0xaa142814, 0x2266cc06}},
-    /* mode 14 alone: its alpha endpoints are LDR, the texels are still the error colour */
+    /* mode 14 alone: HDR RGB endpoints and LDR alpha endpoints */
     {{4, 4, {0x2f, 0xc3, 0x3b, 0xee, 0xa5, 0x4c, 0x6f, 0xd8, 0xd7, 0xbb, 0x2b, 0x23, 0x4c, 0x9c, 0xc6, 0x49}},
-     {SNX_ASTCB_MAGENTA, SNX_ASTCB_MAGENTA, SNX_ASTCB_MAGENTA, SNX_ASTCB_MAGENTA, SNX_ASTCB_MAGENTA, SNX_ASTCB_MAGENTA,
-      SNX_ASTCB_MAGENTA, SNX_ASTCB_MAGENTA, SNX_ASTCB_MAGENTA, SNX_ASTCB_MAGENTA, SNX_ASTCB_MAGENTA, SNX_ASTCB_MAGENTA,
-      SNX_ASTCB_MAGENTA, SNX_ASTCB_MAGENTA, SNX_ASTCB_MAGENTA, SNX_ASTCB_MAGENTA}},
+     {0xe8100e0c, 0xe8100e0d, 0xe8100e0d, 0xe7110f0d, 0xea0d0c0b, 0xe80f0e0c, 0xe514120f, 0xe4181512,
+      0xe90f0d0c, 0xe7110f0d, 0xe5151210, 0xe4181512, 0xe4181512, 0xe5151210, 0xe613100e, 0xe7110f0d}},
 };
 
 /* colour integer sequences that end inside a trit or quint group, followed by unallocated bits */
@@ -187,11 +186,11 @@ int main(void) {
     size_t i;
     const size_t illegal = sizeof(snx_astcb_illegal_at_each_exit) / sizeof(snx_astcb_illegal_at_each_exit[0]);
 
-    /* guest data reaches every one of these exits; each fills its block with opaque magenta */
+    /* guest data reaches every one of these exits; each fills its block with transparent black */
     for (i = 0; i < illegal; ++i)
-        expect(&snx_astcb_illegal_at_each_exit[i], NULL, SNX_ASTCB_MAGENTA, "illegal block", (unsigned)i);
+        expect(&snx_astcb_illegal_at_each_exit[i], NULL, SNX_ASTCB_TRANSPARENT, "illegal block", (unsigned)i);
 
-    /* an HDR endpoint mode is the error colour on its partition only */
+    /* an HDR endpoint mode decodes through the HDR path on its partition only */
     for (i = 0; i < sizeof(snx_astcb_hdr_partitions) / sizeof(snx_astcb_hdr_partitions[0]); ++i)
         expect(&snx_astcb_hdr_partitions[i].block, snx_astcb_hdr_partitions[i].texels, 0, "HDR partition block",
                (unsigned)i);
@@ -214,7 +213,7 @@ int main(void) {
 
     /* more than 18 colour values, or too few colour bits, are illegal; exactly enough is legal */
     for (i = 0; i < sizeof(snx_astcb_illegal_colour) / sizeof(snx_astcb_illegal_colour[0]); ++i)
-        expect(&snx_astcb_illegal_colour[i], NULL, SNX_ASTCB_MAGENTA, "illegal colour block", (unsigned)i);
+        expect(&snx_astcb_illegal_colour[i], NULL, SNX_ASTCB_TRANSPARENT, "illegal colour block", (unsigned)i);
     expect(&snx_astcb_colour_limits.block, snx_astcb_colour_limits.texels, 0, "colour limits block", 0);
 
     /* a void extent needs each low coordinate below its high one, unless all four are ones */
@@ -223,10 +222,10 @@ int main(void) {
         static const u32 cases[][5] = {
             {0x1FFF, 0x1FFF, 0x1FFF, 0x1FFF, SNX_ASTCB_VOID_COLOUR}, /* all ones: no extent */
             {0x0100, 0x0200, 0x0300, 0x0400, SNX_ASTCB_VOID_COLOUR},
-            {0x0200, 0x0200, 0x0300, 0x0400, SNX_ASTCB_MAGENTA},
-            {0x0300, 0x0200, 0x0300, 0x0400, SNX_ASTCB_MAGENTA},
-            {0x0100, 0x0200, 0x0400, 0x0400, SNX_ASTCB_MAGENTA},
-            {0x1FFF, 0x1FFF, 0x1FFF, 0x1FFE, SNX_ASTCB_MAGENTA}, /* not all ones, so an extent out of order */
+            {0x0200, 0x0200, 0x0300, 0x0400, SNX_ASTCB_TRANSPARENT},
+            {0x0300, 0x0200, 0x0300, 0x0400, SNX_ASTCB_TRANSPARENT},
+            {0x0100, 0x0200, 0x0400, 0x0400, SNX_ASTCB_TRANSPARENT},
+            {0x1FFF, 0x1FFF, 0x1FFF, 0x1FFE, SNX_ASTCB_TRANSPARENT}, /* not all ones, so an extent out of order */
         };
         for (i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
             SnxAstcbBlock block = void_extent(cases[i][0], cases[i][1], cases[i][2], cases[i][3]);

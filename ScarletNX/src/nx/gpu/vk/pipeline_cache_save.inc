@@ -66,3 +66,23 @@ void vk_pipeline_save(int at_exit) {
     }
     pm_unlock(&g_pipeline.psave);
 }
+
+/* After explicit preparation has made and installed every recorded complete pipeline (or optimized GPL fallback),
+   ask the driver to persist its cache now rather than waiting for the quiet-period saver. prepare_shaders=2 returns
+   only after this flush. Whether a driver retains the entries is its policy and is reported by preparation's cache-hit
+   counts. Called after the preparation workers are quiescent. */
+void vk_pipeline_save_prepared(void) {
+    if (!g_pipeline.pcache || !g_settings.vulkan_pipeline_cache) return;
+    pm_lock(&g_pipeline.psave);
+    if (!atomic_exchange_explicit(&g_pipeline.pcache_dirty, 0, memory_order_relaxed)) {
+        pm_unlock(&g_pipeline.psave);
+        return;
+    }
+    size_t saved;
+    char why[512];
+    if (snx_vk_pipeline_cache_save(g_vk.dev, g_pipeline.pcache, g_pipeline.pcache_path, &saved, why, sizeof why)) {
+        WARN("vulkan: the prepared pipeline cache could not be written to %s: %s\n", g_pipeline.pcache_path, why);
+        pcache_note();
+    }
+    pm_unlock(&g_pipeline.psave);
+}

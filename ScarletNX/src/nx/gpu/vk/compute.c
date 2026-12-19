@@ -1806,7 +1806,7 @@ void vk_dispatch(const DispatchState* d) {
        Origins reads a 2 KiB compute result this way about once a frame. */
     VkBuffer uma_in_buf[16] = {0};
     u64 uma_in_off[16] = {0};
-    if (!gfx && !resident) {
+    if (!gfx && !resident && !getenv("SCARLET_FOLIO_DISABLE_UMA_DIRECT")) {
         int uma_in_any = 0;
         for (i = 0; i < ng; i++) {
             if (!sa[i] || (p->si.gbuf_wmask >> i) & 1) continue;

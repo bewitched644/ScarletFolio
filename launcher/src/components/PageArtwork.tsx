@@ -5,7 +5,7 @@ import type { PageId } from "../store/launcher";
 import { useCopy } from "../useCopy";
 import { Icon } from "./Icon";
 
-type VisualPage = "menu" | "prepare" | "saves" | "settings" | "mods" | "about";
+type VisualPage = "menu" | "saves" | "settings" | "mods" | "about";
 
 const ARTWORK_CREDIT = "Original vector artwork · ScarletFolio";
 
@@ -60,11 +60,10 @@ export function PageArtwork({ page, reduceMotion, launching, status, onLaunch }:
       <span className="art-scene__chapter">
         <i />
         {visualPage === "menu" && "01 · Story"}
-        {visualPage === "prepare" && "02 · Ink studio"}
-        {visualPage === "saves" && "03 · Bookmarks"}
-        {visualPage === "settings" && "04 · Preferences"}
-        {visualPage === "mods" && "05 · Curios"}
-        {visualPage === "about" && "06 · About"}
+        {visualPage === "saves" && "02 · Bookmarks"}
+        {visualPage === "settings" && "03 · Preferences"}
+        {visualPage === "mods" && "04 · Curios"}
+        {visualPage === "about" && "05 · About"}
       </span>
 
       <AnimatePresence mode="wait" initial={false}>
@@ -108,15 +107,6 @@ export function PageArtwork({ page, reduceMotion, launching, status, onLaunch }:
         <span />
         <span />
       </div>
-
-      {visualPage === "prepare" && (
-        <div className="art-prep-leaves" aria-hidden="true">
-          <span>VS</span>
-          <span>FS</span>
-          <span>CS</span>
-          <span>✦</span>
-        </div>
-      )}
 
       <AnimatePresence mode="wait" initial={false}>
         <motion.div

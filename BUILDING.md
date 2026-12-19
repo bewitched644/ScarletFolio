@@ -40,7 +40,7 @@ pwsh -File .\scripts\Generate-Placeholder-Icons.ps1
 
 The script draws ScarletFolio's generic book mark from basic geometric shapes. It does not read or copy any game asset. Output is written to `launcher/src-tauri/icons/` and is a local build resource that should not be committed to Git. The author card remains an original project asset. To reproduce the complete appearance of the original development build, obtain the necessary artwork or authorization from the rights holder; do not extract assets from the game.
 
-The launcher's first-run binding and page warm-up flows invoke a locally built ScarletNX binary. To exercise those flows, complete the runtime build in the next section and prepare locally obtained game data that you legally own.
+The launcher's first-run binding and automatic shader-warm-up flows invoke a locally built ScarletNX binary. To exercise those flows, complete the runtime build in the next section and prepare locally obtained game data that you legally own.
 
 ## ScarletNX runtime
 

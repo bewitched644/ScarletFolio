@@ -1075,8 +1075,14 @@ static void prepare_wait(const char* title) {
     char ended[96] = "", how[96];
     SNX_SECTION_SCOPED_C(snx_shader_prepare, "shader preparation", 2);
     if (g_settings.prepare_shaders != 2 || !g_renderer->prepare) return;
+    if (g_renderer->prepare_cached && g_renderer->prepare_cached()) {
+        LOG("prepare: first-run warm-up marker is valid for this GPU, driver and build; starting directly\n");
+        unattended_start();
+        return;
+    }
     g_renderer->prepare(&p);
     if (p.done) { /* nothing to make (shaders are recorded, or the renderer makes none) */
+        if (g_renderer->prepare_finish) g_renderer->prepare_finish();
         unattended_start();
         return;
     }
@@ -1135,6 +1141,9 @@ static void prepare_wait(const char* title) {
         plat_sleep_ns(16000000);
     }
     g_renderer->prepare(&p);
+    /* Only a completed preparation flushes its optimized pipeline cache. A player who skipped it keeps the old
+       background behavior, and the normal quiet-period saver still handles pipelines learned during play. */
+    if (p.done && g_renderer->prepare_finish) g_renderer->prepare_finish();
     if (shown && !g_quit) { /* the steps as they ended, a quarter second; then gone, the window black until the game
                                draws */
         n = prepare_screen_steps(&p, st, began, plat_ns() / 1000000u);
@@ -1162,60 +1171,6 @@ static void prepare_wait(const char* title) {
     unattended_start(); /* scripted presses and the timed exit count from the game's start */
 }
 
-/* Launcher-driven preparation: the same renderer prepare pass as prepare_wait, without starting the game. The
-   launcher sets SCARLET_ORIGINS_PREPARE_STATUS to a JSON file it polls; every update is written beside it and moved
-   into place, so a reader never sees half a JSON object. */
-static int prepare_percent(const RendererPrepare* p) {
-    if (p->done) return 100;
-    if (!p->loaded) return 8;
-    if (p->scanning) return 18;
-    if (p->pipes && p->pipes_made < p->pipes) return 20 + (int)(74ull * p->pipes_made / p->pipes);
-    return p->pipes_made ? 94 : 28;
-}
-static const char* prepare_phase(const RendererPrepare* p) {
-    if (p->done) return "ready";
-    if (!p->loaded) return "reading";
-    if (p->scanning) return "translating";
-    if (p->pipes_made < p->pipes) return "compiling";
-    return "recording";
-}
-static int prepare_status_write(const char* path, const RendererPrepare* p, u64 elapsed_ms) {
-    char tmp[1024];
-    snprintf(tmp, sizeof tmp, "%s.tmp", path);
-    FILE* const f = fopen(tmp, "wb");
-    if (!f) return -1;
-    fprintf(f,
-            "{\"done\":%s,\"phase\":\"%s\",\"percent\":%d,\"shaders\":%u,\"pipelinesTotal\":%u,"
-            "\"pipelinesMade\":%u,\"programsTotal\":%u,\"programsDone\":%u,\"filesTotal\":%u,"
-            "\"filesSeen\":%u,\"elapsedMs\":%llu}\n",
-            p->done ? "true" : "false", prepare_phase(p), prepare_percent(p), p->shaders, p->pipes, p->pipes_made,
-            p->programs, p->programs_done, p->files, p->files_seen, (unsigned long long)elapsed_ms);
-    if (fclose(f) != 0) return -1;
-    remove(path);
-    return rename(tmp, path);
-}
-static int prepare_only(const char* status_path) {
-    RendererPrepare p;
-    const u64 began = plat_ns();
-    if (!g_renderer->prepare) {
-        p.done = 1;
-        return prepare_status_write(status_path, &p, 0);
-    }
-    LOG("prepare-only: preparing recorded shaders and pipelines for the launcher\n");
-    for (;;) {
-        g_renderer->prepare(&p);
-        prepare_status_write(status_path, &p, (plat_ns() - began) / 1000000u);
-        if (p.done) break;
-        if (g_quit) return 1;
-        plat_sleep_ns(100000000);
-    }
-    /* Save like a normal exit: save(0) only flushes the driver's pipeline cache as at a quiet point and does not
-       write the shader/pipeline records this run made. */
-    if (g_renderer->save) g_renderer->save(1);
-    LOG("prepare-only: ready in %llu ms (%u shaders, %u of %u pipelines made)\n",
-        (unsigned long long)((plat_ns() - began) / 1000000u), p.shaders, p.pipes_made, p.pipes);
-    return 0;
-}
 /* the notification over the game fades in and out as the launcher's screens do: the fade_in_ms and fade_out_ms of the
    theme it shows, or YoRHa's built in where that can't be read. Nothing shows on a headless run; a window minimized
    now shows them later */
@@ -1764,13 +1719,6 @@ int snx_main(int argc, char** argv) {
 #else
         LOG("the CPU profiler is Windows only, profile=1 does nothing here\n");
 #endif
-    }
-    {
-        const char* const prepare_status = getenv("SCARLET_ORIGINS_PREPARE_STATUS");
-        if (prepare_status && *prepare_status) {
-            status = prepare_only(prepare_status);
-            goto done;
-        }
     }
     prepare_wait(title);
     if (!g_quit) {

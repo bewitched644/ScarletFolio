@@ -1,11 +1,14 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
    Copyright 2026 the ScarletNX contributors */
 #include "nx/runtime/platform/prepare_screen.h"
+#include "nx/runtime/platform/log.h"
 #include "common/utilities/fatal_screen.h"
 #include "common/utilities/overlay.h"
 #include "gui/splash.h"
 #include "nx/gpu/renderer.h"
 #include "common/utilities/ui_colors.h"
+#include "nx/runtime/platform/folio_pages.h"
+#include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -261,7 +264,7 @@ static int switch_rows(SnxUiList* l, int x0, int w, float top, int s, int cols, 
     return 3 + g_prepare_screen.facts;
 }
 
-void prepare_screen_draw(SnxUiList* l, int sw, int sh, const int safe[4], int display_percent) {
+static void prepare_screen_draw_classic(SnxUiList* l, int sw, int sh, const int safe[4], int display_percent) {
     static const char* const turn[] = {"", ".", "..", "..."};
     const SnxRunTheme* t = &g_prepare_screen.theme;
     u64 now = g_prepare_screen.now_ms;
@@ -392,4 +395,175 @@ void prepare_screen_draw(SnxUiList* l, int sw, int sh, const int safe[4], int di
             ui_text(l, (float)x0 + 3 * cw, top + ch * (float)(first + k - from), s, line, UI_RGB(t->soft));
         }
     }
+}
+
+/* ScarletFolio's cache pages are painted offline in the same fresh style as the public launcher at a native
+   3840x2160, embedded as PNG and decoded into the UI's picture texture. Both the page and its proportioned numeral
+   cells are rasterized at 3x the 1280x720 logical layout, so neither the copy nor the measured percentage is an
+   enlarged 720p bitmap. Only the live percentage and its measured bar are stamped at run time. */
+enum {
+    FOLIO_LAYOUT_W = 1280,
+    FOLIO_LAYOUT_H = 720,
+    FOLIO_SCALE = SNX_UI_PAGE_W / FOLIO_LAYOUT_W,
+    FOLIO_TEXTURE_W = SNX_UI_PAGE_W,
+    FOLIO_TEXTURE_H = SNX_UI_PAGE_H,
+    FOLIO_BG_BYTES = FOLIO_TEXTURE_W * FOLIO_TEXTURE_H * 4,
+    FOLIO_DIGIT_W = 44 * FOLIO_SCALE,
+    FOLIO_PERCENT_W = 64 * FOLIO_SCALE,
+    FOLIO_DIGIT_H = 104 * FOLIO_SCALE,
+    FOLIO_DIGIT_STRIP_W = (10 * 44 + 64) * FOLIO_SCALE,
+    FOLIO_CENTER_X = 950 * FOLIO_SCALE,
+    FOLIO_NUMBER_TOP = 266 * FOLIO_SCALE,
+    /* Union of every centred numeral from 0% to 100%, plus a small antialiasing margin. One same-kind percentage
+       update restores this box from the untouched background, stamps new digits and uploads only this rectangle. */
+    FOLIO_NUMBER_X = 848 * FOLIO_SCALE,
+    FOLIO_NUMBER_Y = 262 * FOLIO_SCALE,
+    FOLIO_NUMBER_W = 204 * FOLIO_SCALE,
+    FOLIO_NUMBER_H = 112 * FOLIO_SCALE,
+};
+_Static_assert(FOLIO_LAYOUT_W * 3 == FOLIO_TEXTURE_W && FOLIO_LAYOUT_H * 3 == FOLIO_TEXTURE_H && FOLIO_SCALE == 3,
+               "the generated 3840x2160 folio pages are three times the logical layout");
+_Static_assert(FOLIO_NUMBER_TOP >= FOLIO_NUMBER_Y && FOLIO_NUMBER_TOP + FOLIO_DIGIT_H <= FOLIO_NUMBER_Y + FOLIO_NUMBER_H,
+               "the percentage box contains every numeral row");
+static u8* g_folio_bg[2];
+static u8* g_folio_digits;
+static u8* g_folio_page;
+static int g_folio_tried, g_folio_ok = -1;
+static int g_folio_kind = -1, g_folio_percent = -1;
+
+/* The launcher passes its selected interface language. Keep English as the direct-run/default look, as before, and
+   select the baked Chinese start/save artwork only when asked; the measured digits and GPU ribbon are shared. */
+static int folio_chinese(void) {
+    const char* const lang = getenv("SCARLET_FOLIO_LANGUAGE");
+    return lang && (lang[0] == 'z' || lang[0] == 'Z') && (lang[1] == 'h' || lang[1] == 'H') &&
+           (lang[2] == '\0' || lang[2] == '-' || lang[2] == '_');
+}
+
+static int folio_assets(void) {
+    const int chinese = folio_chinese();
+    const unsigned char* const start = chinese ? folio_start_zh_png : folio_start_png;
+    const unsigned char* const save = chinese ? folio_save_zh_png : folio_save_png;
+    if (g_folio_tried) return g_folio_ok == 0;
+    g_folio_tried = 1;
+    g_folio_bg[0] = (u8*)malloc(FOLIO_BG_BYTES);
+    g_folio_bg[1] = (u8*)malloc(FOLIO_BG_BYTES);
+    g_folio_page = (u8*)malloc(FOLIO_BG_BYTES);
+    g_folio_digits = (u8*)malloc(FOLIO_DIGIT_STRIP_W * FOLIO_DIGIT_H * 4);
+    if (!g_folio_bg[0] || !g_folio_bg[1] || !g_folio_page || !g_folio_digits ||
+        snx_splash_image_rgba(start, chinese ? sizeof folio_start_zh_png : sizeof folio_start_png, FOLIO_TEXTURE_W,
+                              FOLIO_TEXTURE_H, g_folio_bg[0], FOLIO_TEXTURE_W * 4) ||
+        snx_splash_image_rgba(save, chinese ? sizeof folio_save_zh_png : sizeof folio_save_png, FOLIO_TEXTURE_W,
+                              FOLIO_TEXTURE_H, g_folio_bg[1], FOLIO_TEXTURE_W * 4) ||
+        snx_splash_image_rgba(folio_percent_png, sizeof folio_percent_png, FOLIO_DIGIT_STRIP_W, FOLIO_DIGIT_H,
+                              g_folio_digits, FOLIO_DIGIT_STRIP_W * 4)) {
+        g_folio_ok = -1;
+        return 0;
+    }
+    LOG("folio: 3840x2160 cache pages use %s text\n", chinese ? "Chinese" : "English");
+    g_folio_ok = 0;
+    return 1;
+}
+
+static void folio_rgba_at(const u8* page, int x, int y, u32* rgb) {
+    const u8* p = page + ((size_t)y * FOLIO_TEXTURE_W + (size_t)x) * 4;
+    *rgb = (u32)p[0] << 16 | (u32)p[1] << 8 | p[2];
+}
+
+/* kind 0 prepares; 1 closes. The big measured numeral sits inside ScarletFolio's moon medallion at logical
+   (950, 322), device (2850, 966); its tight, proportioned digit cells carry the medallion's exact #103A38 ground above
+   KINDLING / SEALING. A new kind uploads the whole 4K page; a percentage change changes and uploads one small box. */
+static void folio_compose(int kind, int percent) {
+    char number[8];
+    int n, i, x, y, row, total = 0, new_kind = kind != g_folio_kind;
+    if (!new_kind && percent == g_folio_percent) return;
+    if (new_kind) {
+        memcpy(g_folio_page, g_folio_bg[kind ? 1 : 0], FOLIO_BG_BYTES);
+    } else {
+        for (row = 0; row < FOLIO_NUMBER_H; ++row)
+            memcpy(g_folio_page + ((size_t)(FOLIO_NUMBER_Y + row) * FOLIO_TEXTURE_W + (size_t)FOLIO_NUMBER_X) * 4,
+                   g_folio_bg[kind ? 1 : 0] +
+                       ((size_t)(FOLIO_NUMBER_Y + row) * FOLIO_TEXTURE_W + (size_t)FOLIO_NUMBER_X) * 4,
+                   (size_t)FOLIO_NUMBER_W * 4);
+    }
+    snprintf(number, sizeof number, "%d%%", percent < 0 ? 0 : percent > 100 ? 100 : percent);
+    n = (int)strlen(number);
+    for (i = 0; i < n; i++) total += number[i] == '%' ? FOLIO_PERCENT_W : FOLIO_DIGIT_W;
+    x = FOLIO_CENTER_X - total / 2;
+    y = FOLIO_NUMBER_TOP;
+    for (i = 0; i < n; i++) {
+        const int slot = number[i] == '%' ? 10 : number[i] - '0';
+        const int width = slot == 10 ? FOLIO_PERCENT_W : FOLIO_DIGIT_W;
+        const int source = slot == 10 ? 10 * FOLIO_DIGIT_W : slot * FOLIO_DIGIT_W;
+        for (int row = 0; row < FOLIO_DIGIT_H; row++)
+            memcpy(g_folio_page + ((size_t)(y + row) * FOLIO_TEXTURE_W + (size_t)x) * 4,
+                   g_folio_digits + ((size_t)row * FOLIO_DIGIT_STRIP_W + (size_t)source) * 4, (size_t)width * 4);
+        x += width;
+    }
+    g_folio_kind = kind;
+    g_folio_percent = percent;
+    if (new_kind)
+        ui_page_set(g_folio_page);
+    else
+        ui_page_patch(g_folio_page, FOLIO_NUMBER_X, FOLIO_NUMBER_Y, FOLIO_NUMBER_W, FOLIO_NUMBER_H);
+}
+
+static void prepare_screen_draw_folio(SnxUiList* l, int sw, int sh, int x0, int y0, int w, int h) {
+    const int kind = g_prepare_screen.rows == 1 && !strcmp(g_prepare_screen.row[0].label, "SAVING SHADERS");
+    int active = -1, all_done = 1, percent = 100, i;
+    float dw, dh, dx, dy, scale, fill, bx, by, bw, bh;
+    u32 left_rgb = 0xEDF5EE, right_rgb = 0xE9F4EF;
+    for (i = 0; i < g_prepare_screen.rows; i++) {
+        if (g_prepare_screen.row[i].done) continue;
+        all_done = 0;
+        if (active < 0) active = i;
+    }
+    if (active >= 0) {
+        const Row* r = &g_prepare_screen.row[active];
+        percent = r->total ? (int)((u64)(r->value < r->total ? r->value : r->total) * 100 / r->total) : 0;
+        if (percent > 100) percent = 100;
+    }
+    folio_compose(kind, all_done ? 100 : percent);
+    /* Preserve the launcher drawing's proportions on taller or ultra-wide windows. The gutters use the exact colours
+       at the page's two edges, so no text or book is stretched. */
+    dw = (float)w;
+    dh = dw * (float)FOLIO_TEXTURE_H / (float)FOLIO_TEXTURE_W;
+    if (dh > (float)h) {
+        dh = (float)h;
+        dw = dh * (float)FOLIO_TEXTURE_W / (float)FOLIO_TEXTURE_H;
+    }
+    dx = (float)x0 + ((float)w - dw) * 0.5f;
+    dy = (float)y0 + ((float)h - dh) * 0.5f;
+    folio_rgba_at(g_folio_page, 0, 360 * FOLIO_SCALE, &left_rgb);
+    folio_rgba_at(g_folio_page, FOLIO_TEXTURE_W - 1, 360 * FOLIO_SCALE, &right_rgb);
+    ui_fill(l, 0, 0, (float)sw, (float)sh, UI_RGB(((left_rgb >> 16 & 255) + (right_rgb >> 16 & 255)) / 2 << 16 |
+                                                 ((left_rgb >> 8 & 255) + (right_rgb >> 8 & 255)) / 2 << 8 |
+                                                 ((left_rgb & 255) + (right_rgb & 255)) / 2));
+    if (dx > (float)x0) ui_fill(l, (float)x0 - 2, (float)y0 - 2, dx - (float)x0 + 2, (float)h + 4, UI_RGB(left_rgb));
+    if (dx + dw < (float)(x0 + w))
+        ui_fill(l, dx + dw - 1, (float)y0 - 2, (float)(x0 + w) - dx - dw + 3, (float)h + 4, UI_RGB(right_rgb));
+    ui_page(l, dx, dy, dw, dh);
+    /* The quiet inlaid track at (735, 528, 430, 12) is painted in the page; this fills its measured ribbon. The opening
+       cache reads crimson and the closing cache turns warm gold, the two accent threads of the original artwork. */
+    scale = dw / (float)FOLIO_TEXTURE_W;
+    bx = dx + 735.0f * (float)FOLIO_SCALE * scale;
+    by = dy + 528.0f * (float)FOLIO_SCALE * scale;
+    bw = 430.0f * (float)FOLIO_SCALE * scale;
+    bh = 12.0f * (float)FOLIO_SCALE * scale;
+    fill = bw * (float)(all_done ? 100 : percent) / 100.0f;
+    if (fill > 0) {
+        const u32 ribbon = UI_RGB(kind ? 0xE0AE55 : 0xCF4B67);
+        if (fill >= bh * 0.8f) ui_shape(l, bx, by, fill, bh, UI_SHAPE_ROUND, NULL, UI_SHAPE_FILLED, 1, ribbon);
+        else ui_shape(l, bx, by + bh * 0.5f - fill * 0.5f, fill, fill, UI_SHAPE_CIRCLE, NULL, UI_SHAPE_FILLED, 1,
+                      ribbon);
+    }
+}
+
+void prepare_screen_draw(SnxUiList* l, int sw, int sh, const int safe[4], int display_percent) {
+    const int x0 = safe && safe[2] > 0 ? safe[0] : 0, y0 = safe && safe[3] > 0 ? safe[1] : 0;
+    const int w = safe && safe[2] > 0 ? safe[2] : sw, h = safe && safe[3] > 0 ? safe[3] : sh;
+    if (!g_prepare_screen.switching && g_prepare_screen.rows > 0 && w >= 960 && h >= 540 && folio_assets()) {
+        prepare_screen_draw_folio(l, sw, sh, x0, y0, w, h);
+        return;
+    }
+    prepare_screen_draw_classic(l, sw, sh, safe, display_percent);
 }

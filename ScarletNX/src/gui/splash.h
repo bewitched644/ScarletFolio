@@ -40,6 +40,8 @@ int snx_splash_jpeg_rgba(const void* rgba, int width, int height, int quality, S
    the middle square of the JPEG (size bytes), or with none Wimsy in Fuddles' colours over white, as acc gives a game.
    round: cut to the circle the square holds, the rest transparent. 0 when drawn; 1 for a JPEG that does not decode */
 int snx_splash_picture(const void* jpeg, size_t size, int side, int round, void* pixels, int stride);
+/* A PNG or JPEG of width x height pixels made into RGBA8, a row after another, for opaque page art. 0 when decoded. */
+int snx_splash_image_rgba(const void* image, size_t size, int width, int height, void* pixels, int stride);
 #ifdef __cplusplus
 }
 #endif

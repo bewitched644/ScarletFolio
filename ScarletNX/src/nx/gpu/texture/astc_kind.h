@@ -26,8 +26,8 @@
    random blocks of one line each, BC1 erred by up to 141 levels in 256 at those footprints and 36 at 4x4, 8x8 and
    12x12 (tests/glsl/astc_bcn_glsl.cpp) */
 #define SNX_ASTC_LINES  4u
-/* the error colour (an illegal block, a reserved bit, too few bits for its values) or HDR, which the LDR profile
-   decodes as the error colour too: nothing BCn is chosen for */
+/* invalid blocks (an illegal block, a reserved bit, too few bits for its values) or HDR endpoints, which BCn is not
+   chosen for: invalid blocks decode transparent black, HDR endpoints decode to RGBA8 with the decoder's HDR path */
 #define SNX_ASTC_OTHER  8u
 
 /* The most an RGB or RGBA partition's endpoints may have R, G and B apart, in levels of 256, and still count as grey.

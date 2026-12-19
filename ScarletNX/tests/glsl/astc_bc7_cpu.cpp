@@ -26,7 +26,7 @@ using namespace glsl;
     leuvec4* bc7_blocks;                                                                                               \
     leuint* work;                                                                                                      \
     leuint* choices;                                                                                                   \
-    uint astc_block[39];
+    uint astc_block[55];
 // the builds in one pass: the fast one takes the hints, as its second pass does (the first never gets to them)
 #undef SNX_BC7_LINES
 #undef SNX_BC7_FAST

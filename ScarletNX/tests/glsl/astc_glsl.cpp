@@ -19,7 +19,7 @@ using namespace glsl;
 // what astc.comp declares, under its names. The workgroup's tile is zeroed here (a GPU's shared memory holds
 // whatever was there, which the decoder only reads where it weighs it 0)
 struct Tile {
-    uint words[39 * 64];
+    uint words[55 * 64];
 };
 struct Decoder : WorkgroupInvocation {
     uint width, height, blocks_x, blocks_y, srgb, tile_shift;

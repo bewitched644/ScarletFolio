@@ -2211,6 +2211,7 @@ static const u8* prompt_rgba(const Surf* t) {
     const int core_dims = t->w == 64 && t->h == 2048;
     const int icon_dims = t->w == 512 && t->h == 512;
     if (!core_dims && !icon_dims) return NULL;
+    if (getenv("SCARLET_FOLIO_DISABLE_PROMPT_PATCH")) return NULL;
     LOG_LIMIT(8, "vulkan: prompt atlas candidate %ux%u, size %llu, vk %d, levels %u, layers %u, bl %u bh %u, fkey %x\n",
               t->w, t->h, (unsigned long long)t->size, (int)t->f.vk, t->levels, t->layers, t->bl, t->bh, t->fkey);
     if (t->layers != 1 || t->levels != 1 || t->depth3d > 1 || t->f.vk != VK_FORMAT_R8G8B8A8_UNORM ||

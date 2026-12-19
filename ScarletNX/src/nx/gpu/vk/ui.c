@@ -344,14 +344,18 @@ static void atlas_upload(VkCommandBuffer cb) {
     LOG("vulkan: the on-screen controls' atlas is %dx%d\n", w, h);
 }
 
-/* ui_image's picture to the GPU when it changed (under ui_lock): one image made the first time, written over after */
+/* ui_image's picture to the GPU when it changed (under ui_lock): one 4K-capable image made the first time, then only
+   the rectangle the producer changed is copied. A full cache page dirties all 3840x2160 texels once; each measured
+   percentage afterwards dirties only the moon medallion's numeral box. Legacy 320x180 thumbnails upload just their
+   own rectangle instead of clearing and sending the entire page texture. */
 static void image_upload(VkCommandBuffer cb) {
+    int dx, dy, dw, dh, row;
     u32 version;
     const u8* px = ui_image_get(&version);
     VkImageCreateInfo ii = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
                             .imageType = VK_IMAGE_TYPE_2D,
                             .format = VK_FORMAT_R8G8B8A8_UNORM,
-                            .extent = {SNX_UI_IMAGE_W, SNX_UI_IMAGE_H, 1},
+                            .extent = {SNX_UI_IMAGE_TEX_W, SNX_UI_IMAGE_TEX_H, 1},
                             .mipLevels = 1,
                             .arrayLayers = 1,
                             .samples = VK_SAMPLE_COUNT_1_BIT,
@@ -363,13 +367,15 @@ static void image_upload(VkCommandBuffer cb) {
                                  .viewType = VK_IMAGE_VIEW_TYPE_2D,
                                  .format = VK_FORMAT_R8G8B8A8_UNORM,
                                  .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
-    VkBufferImageCopy copy = {.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
-                              .imageExtent = {SNX_UI_IMAGE_W, SNX_UI_IMAGE_H, 1}};
-    const u64 size = (u64)SNX_UI_IMAGE_W * SNX_UI_IMAGE_H * 4;
+    VkBufferImageCopy copy = {.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}};
+    u64 size;
     VkBuffer buf;
     u64 off;
     u8* to;
     if (!px || version == g_image_version) return;
+    if (!ui_image_dirty(&dx, &dy, &dw, &dh)) return;
+    if (dx < 0 || dy < 0 || dw <= 0 || dh <= 0 || dx + dw > SNX_UI_IMAGE_TEX_W || dy + dh > SNX_UI_IMAGE_TEX_H) return;
+    size = (u64)dw * (u64)dh * 4;
     if (!g_image) {
         VkDescriptorImageInfo di = {g_samplers[0], VK_NULL_HANDLE, VK_LAYOUT(SHADER_READ_ONLY_OPTIMAL)};
         VkWriteDescriptorSet wr = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
@@ -391,11 +397,16 @@ static void image_upload(VkCommandBuffer cb) {
         }
         di.imageView = g_image_view;
         vkUpdateDescriptorSets(g_vk.dev, 1, &wr, 0, NULL);
+        LOG("vulkan: the on-screen image texture is %dx%d\n", SNX_UI_IMAGE_TEX_W, SNX_UI_IMAGE_TEX_H);
     }
     to = (u8*)vk_stage(size, 4, &buf, &off);
     if (!to) return;
-    memcpy(to, px, (size_t)size);
+    for (row = 0; row < dh; ++row)
+        memcpy(to + (size_t)row * (size_t)dw * 4,
+               px + ((size_t)(dy + row) * SNX_UI_IMAGE_TEX_W + (size_t)dx) * 4, (size_t)dw * 4);
     copy.bufferOffset = off;
+    copy.imageOffset = (VkOffset3D){dx, dy, 0};
+    copy.imageExtent = (VkExtent3D){(u32)dw, (u32)dh, 1};
     /* the last frame's draws sampled it: they finish before the copy writes over it */
     vk_barrier(cb, g_image, VK_IMAGE_ASPECT_COLOR_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0,
                VK_IMAGE_LAYOUT_UNDEFINED, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
@@ -405,6 +416,7 @@ static void image_upload(VkCommandBuffer cb) {
                VK_LAYOUT(TRANSFER_DST_OPTIMAL), VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
                VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_LAYOUT(SHADER_READ_ONLY_OPTIMAL));
     g_image_version = version;
+    ui_image_sent(version);
 }
 /* ui.vert's Picture: the picture's size, the ring's head and its slots from bit 16, the bars' slow colour and its
    height, the backed letters' ground, which g_shown compares from frame to frame, and a faded span's alpha, pushed

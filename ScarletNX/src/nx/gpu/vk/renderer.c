@@ -2049,9 +2049,32 @@ static void vkr_reset(void) {
 static void vk_save(int at_exit) {
     if (at_exit) vk_gmmu_log_exit();
     if (at_exit) vk_pipeline_file_save();
+    /* The first-run marker follows the cache it vouches for. If preparation succeeded but the run ended abruptly before
+       this exit save, no marker is left: the next start repeats the warm-up instead of trusting an incomplete file. */
+    if (at_exit) vk_pipeline_warmup_mark();
     if (at_exit) vk_cb_dynamic_save(); /* the constant buffers' moves, which the next start chooses from */
     if (at_exit) vk_bc7_choices_save(); /* the BC7 encoder's choices, which the next start skips the search with */
     vk_pipeline_save(at_exit);
+}
+/* Renderer.prepare_finish: explicit preparation includes the complete pipelines (or the GPL fallback's optimized links),
+   and this flush asks the driver to persist them before any draw arrives. quiesce also covers the instant between a
+   worker installing the last link and releasing its busy count. */
+static void vk_prepare_finish(void) {
+    vk_pipeline_quiesce();
+    u64 made[4], hits[4], make_ms[4], links = 0, link_ms = 0, opts = 0, opt_ms = 0, tries = 0, cached = 0, cached_ms = 0;
+    u64 prepared = 0, prepared_hits = 0, prepared_left = 0;
+    vk_pipeline_lib_stats(made, hits, make_ms, &links, &link_ms, &opts, &opt_ms);
+    vk_pipeline_lib_cached_stats(&tries, &cached, &cached_ms);
+    vk_pipeline_prewarm_stats(&prepared, &prepared_hits, &prepared_left);
+    LOG("vulkan: preparation finished: %llu recorded pipelines ready (%llu whole-pipeline cache hits, %llu left); %llu GPL "
+        "links optimized (%llu ms), %llu cache-only hits in %llu asks (%llu ms); %llu links (%llu ms); %llu "
+        "pre-rasterization and fragment parts made (%llu ms), %llu from the cache\n",
+        (unsigned long long)prepared, (unsigned long long)prepared_hits, (unsigned long long)prepared_left,
+        (unsigned long long)opts, (unsigned long long)opt_ms, (unsigned long long)cached,
+        (unsigned long long)tries, (unsigned long long)cached_ms, (unsigned long long)links,
+        (unsigned long long)link_ms, (unsigned long long)(made[1] + made[2]),
+        (unsigned long long)(make_ms[1] + make_ms[2]), (unsigned long long)(hits[1] + hits[2]));
+    vk_pipeline_save_prepared();
 }
 const Renderer vk_renderer = {
     .name = "Vulkan",
@@ -2129,6 +2152,8 @@ const Renderer vk_renderer = {
     .saving_stop = vk_pipeline_file_save_stop,
     .release_window = vk_window_release,
     .prepare = vk_pipeline_prepare,
+    .prepare_finish = vk_prepare_finish,
+    .prepare_cached = vk_pipeline_warmup_cached,
     .step_effect = vk_present_quad_effects_step,
 };
 const Renderer* g_renderer = &vk_renderer;

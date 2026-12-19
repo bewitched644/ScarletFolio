@@ -98,6 +98,7 @@ typedef struct Pipe {
     VkPipelineLayout layout;
     VkShaderModule fs; /* k.fs, or the empty fragment shader */
     int prewarm;       /* one of the file's, made before a draw asked for it */
+    int prep_opt;      /* a prewarm pipeline that prepare_shaders=2 must finish as a complete pipeline before play */
     int queued;        /* in the workers' queue (g_pipeline.pj_lock): 1 a draw's, 2 the file's, 3 to optimize */
     /* a draw's: when it was queued, and whether every worker was busy then with one or more on an optimized
        pipeline (g_pipeline.pj_lock), for the stats of its wait for a worker */
@@ -341,6 +342,11 @@ static struct {
     Pipe *pw_head, *pw_tail;         /* the file's */
     Pipe *po_head, *po_tail;         /* the optimized pipelines to make after their fast links, last */
     int po_busy;                     /* the workers making an optimized pipeline now (pj_lock) */
+    u64 last_draw_pipe_ns;           /* last demanded pipeline queued or finished making (pj_lock) */
+    int opt_yield_said;              /* the first yield is in the log (pj_lock) */
+    int warm_first;                  /* SCARLET_FOLIO_WARMUP_MODE=first: prepare once, then direct start */
+    int warm_skip;                   /* that first preparation's marker matches this build and device */
+    int warm_gpl;                    /* first preparation builds persistent GPL parts instead of per-run whole pipes */
     WarmItem *warm_head, *warm_tail; /* last: the workers make these only when nothing else waits */
     int warm_busy;                   /* the workers warming a part now (pj_lock) */
     /* the stand-ins' table (pipe_standin), by pages of PSTAND_PAGE */
@@ -2699,11 +2705,15 @@ static void pipe_optimize(Pipe* e) {
         stages_text(modules, stages, sizeof stages);
         LOG_LIMIT(16, "vulkan: an optimized pipeline could not be made: its link without optimization stays%s\n",
                   stages);
+        /* A failed optimization still leaves a usable fast link. The preparation has reached a terminal state. */
+        if (e->prep_opt) atomic_fetch_add_explicit(&g_pipeline.pf.made, 1, memory_order_relaxed);
         return;
     }
     pipe_stats(o, e, "optimized");
     atomic_store_explicit(&e->p, o, memory_order_release);
     atomic_store_explicit(&e->opt, 1, memory_order_release);
+    /* prepare_shaders=2 counts a recorded pipeline as prepared only once its optimized link is installed. */
+    if (e->prep_opt) atomic_fetch_add_explicit(&g_pipeline.pf.made, 1, memory_order_relaxed);
 }
 void vk_pipeline_lib_waits(u64* waits, u64* wait_ms, u64* behind_opt_ms, u64* max_ms, int* opt_workers) {
     pm_lock(&g_pipeline.pj_lock);
@@ -2760,6 +2770,17 @@ static VkPipeline pipe_make(Pipe* e, int record, int* opt) {
         else /* made as a pipeline, whole: it has no parts */
             atomic_store_explicit(&e->so, 0, memory_order_relaxed);
     }
+    /* Explicit preparation makes a whole optimized pipeline, even when GPL is available, so the game can bind it at
+       once without a later background optimization. On the RX 6700 XT here, GPL optimized links never came back from
+       the application cache (0 of 323 cache-only hits; each start recompiled them for about 48 s), while whole
+       pipelines prepared in about 12 s and were used directly by the game. This AMD driver also reported no whole
+       application-cache hits on the next run, so the gain measured here is front-loading and removing in-play driver
+       work, not compiling only once. GPL remains the runtime path for pipelines not prepared this way and the fallback
+       if whole creation is refused. */
+    if (!p && e->prep_opt && !g_pipeline.warm_gpl) {
+        p = pipe_create(e, &hit);
+        if (p) *opt = 1;
+    }
     if (!p) p = e->lib[0] ? gpl_fast(e, &hit, opt) : pipe_create(e, &hit);
     const VkShaderModule pm[5] = {e->k.vs, e->k.tcs, e->k.tes, e->k.gs, e->fs};
     u32 nm = 0;
@@ -2795,9 +2816,12 @@ static VkPipeline pipe_make(Pipe* e, int record, int* opt) {
         pipe_slow_say(e, ns, hit);
         pcache_note();
     }
-    if (e->prewarm)
-        atomic_fetch_add_explicit(&g_pipeline.pf.made, 1, memory_order_relaxed);
-    else {
+    /* Explicit preparation counts a pipeline when it is complete. A pipeline waiting for its optimized link is counted
+       by the worker or pipe_optimize, so the launcher does not report READY while the expensive work is still queued. */
+    if (e->prewarm) {
+        /* prep_opt is counted by the worker (or pipe_optimize on the GPL fallback) at its terminal state. */
+        if (!e->prep_opt) atomic_fetch_add_explicit(&g_pipeline.pf.made, 1, memory_order_relaxed);
+    } else {
         atomic_fetch_add_explicit(&g_pipeline.pipe_make_ns, ns, memory_order_relaxed);
         SNX_PLOT("vk pipe make ms", (double)ns / 1e6);
         SNX_PLOT("vk pipe make cache hit", (double)hit);
@@ -2816,6 +2840,11 @@ static VkPipeline pipe_make(Pipe* e, int record, int* opt) {
    first run queues hundreds of them behind the parts, and with no bound they took every worker while a new
    shader's parts waited (docs/layers/gpu/pipeline-libraries.md, "Results"). One worker optimizes, the others stay free */
 #define PIPE_OPT_WORKERS 1
+/* A burst of pipelines a draw has never used is the most expensive time for the driver. After a demanded pipeline is
+   queued or made, background optimization waits this long without another demanded pipeline before taking its one
+   worker again. Fast links stay usable meanwhile; a continuously loading area therefore does not pay foreground
+   driver compilation and an optimized recompile of already-usable links at the same time. */
+#define PIPE_OPT_YIELD_NS 3000000000ull
 static void pipe_queue(Pipe* e, int queue);
 static void sh_fold_make(ShFold* f);
 static ShFold* fold_take(void);
@@ -2857,10 +2886,25 @@ static void pipe_worker(void* low) {
         Pipe* e;
         VkPipeline p;
         pm_lock(&g_pipeline.pj_lock);
-        while (g_pipeline.held || (!g_pipeline.pj_head && !g_pipeline.fold_queued && !g_pipeline.pw_head &&
-               !(g_pipeline.po_head && g_pipeline.po_busy < PIPE_OPT_WORKERS) &&
-               !(g_pipeline.warm_head && g_pipeline.warm_busy < WARM_WORKERS)))
-            pc_wait(&g_pipeline.pj_work, &g_pipeline.pj_lock, -1);
+        for (;;) {
+            const int opt_slot = g_pipeline.po_head && g_pipeline.po_busy < PIPE_OPT_WORKERS;
+            const u64 now = plat_ns();
+            const u64 since = g_pipeline.last_draw_pipe_ns && now > g_pipeline.last_draw_pipe_ns
+                                   ? now - g_pipeline.last_draw_pipe_ns : 0;
+            const int opt_ready = opt_slot && since >= PIPE_OPT_YIELD_NS;
+            if (!g_pipeline.held && (g_pipeline.pj_head || g_pipeline.fold_queued || g_pipeline.pw_head || opt_ready ||
+                                     (g_pipeline.warm_head && g_pipeline.warm_busy < WARM_WORKERS))) break;
+            i64 wait = -1;
+            if (!g_pipeline.held && opt_slot && since < PIPE_OPT_YIELD_NS) {
+                wait = (i64)(PIPE_OPT_YIELD_NS - since);
+                if (!g_pipeline.opt_yield_said) {
+                    g_pipeline.opt_yield_said = 1;
+                    LOG("vulkan: background pipeline optimization yields %.1f s for a foreground pipeline burst\n",
+                        (double)wait / 1e9);
+                }
+            }
+            pc_wait(&g_pipeline.pj_work, &g_pipeline.pj_lock, wait);
+        }
         if (!g_pipeline.pj_head && g_pipeline.fold_queued) { /* after the draws' pipelines, before the file's */
             ShFold* f = fold_take();
             g_pipeline.pj_busy++;
@@ -2897,6 +2941,7 @@ static void pipe_worker(void* low) {
         *head = e->job;
         if (!*head) *tail = NULL;
         int optimize = e->queued == 3;
+        const int demanded = e->queued == 1;
         if (e->queued == 1) {
             u64 waited = plat_ns() - e->queued_ns;
             g_pipeline.plib.job_waits++;
@@ -2923,12 +2968,25 @@ static void pipe_worker(void* low) {
         int opt;
         p = pipe_make(e, 0, &opt);
         pm_lock(&g_pipeline.pj_lock);
+        if (demanded) g_pipeline.last_draw_pipe_ns = plat_ns();
         g_pipeline.pj_busy--;
         atomic_store_explicit(&e->p, p, memory_order_release);
         atomic_store_explicit(&e->opt, opt, memory_order_release);
         atomic_store_explicit(&e->ready, 1, memory_order_release);
         /* a test's hold: the link stays; else its optimized pipeline once its draws asked for it (vk_pipeline_bound) */
-        if (p && e->lib[0] && !opt && !g_vk.gpl_hold && e->opt_wanted) pipe_queue(e, 3);
+        if (e->prep_opt) {
+            if (g_pipeline.warm_gpl) {
+                /* First-run-only preparation stops once every stage library is linked and in the driver cache. The
+                   later starts deliberately use fast links and their on-demand optimization; waiting for every
+                   optimized link here was tens of seconds and is not what a cached driver keeps anyway. */
+                atomic_fetch_add_explicit(&g_pipeline.pf.made, 1, memory_order_relaxed);
+            } else if (p && e->lib[0] && !opt && !g_vk.gpl_hold)
+                pipe_queue(e, 3);
+            else /* already optimized, unavailable, or held by a test: preparation has nothing more to wait for */
+                atomic_fetch_add_explicit(&g_pipeline.pf.made, 1, memory_order_relaxed);
+        } else if (p && e->lib[0] && !opt && !g_vk.gpl_hold && e->opt_wanted) {
+            pipe_queue(e, 3);
+        }
         pc_broadcast(&g_pipeline.pj_done);
         pm_unlock(&g_pipeline.pj_lock);
     }
@@ -3114,6 +3172,7 @@ static VkPipeline pipe_make_here(Pipe* p, int record) {
     atomic_fetch_add_explicit(&g_pipeline.pipe_wait_ns, plat_ns() - t0, memory_order_relaxed);
     if (made && p->lib[0] && !opt && !g_vk.gpl_hold) { /* a test's hold: the link stays */
         pm_lock(&g_pipeline.pj_lock);
+        g_pipeline.last_draw_pipe_ns = plat_ns();
         int queued = pipe_workers() != 0;
         if (!p->opt_wanted) g_pipeline.plib.opt_asked++;
         p->opt_wanted = 1;
@@ -3159,6 +3218,9 @@ VkPipeline vk_pipeline_get(const PipeKey* k) {
     if (found) {
         if (!atomic_load_explicit(&p->ready, memory_order_acquire)) {
             if (p->prewarm) pipe_promote(p);
+            pm_lock(&g_pipeline.pj_lock);
+            g_pipeline.last_draw_pipe_ns = plat_ns();
+            pm_unlock(&g_pipeline.pj_lock);
             (void)pipe_wait_here(p);
         }
         /* its draws bind the pipeline's own handle, not a stand-in that vk_pipeline_bound counts the presents of: a
@@ -3201,6 +3263,7 @@ VkPipeline vk_pipeline_get_deferred(const PipeKey* k) {
         pf_pipe_record(&p->k);
         pm_lock(&g_pipeline.pj_lock);
         if (pipe_workers()) {
+            g_pipeline.last_draw_pipe_ns = plat_ns();
             pipe_queue(p, 1);
             queued = 1;
         }
@@ -3897,6 +3960,16 @@ static void pf_load_pipe(void* ctx, const u64 m[5], const void* key, u32 keylen)
     } else
         pipe_parts(p);
     p->prewarm = 1;
+    /* Explicit preparation (the launcher's warm-up and prepare_shaders=2 at start) completes each recorded pipeline as
+       a whole optimized pipeline that the driver's persistent cache retains. Without this request a recorded pipeline
+       was counted as ready when its fast link existed, then optimized during play after its draws crossed
+       PIPE_OPT_PRESENTS: the page said READY while seconds of driver work remained. If whole creation is unavailable,
+       pipe_make falls back to GPL, where preparation waits for that optimized link instead. Background preparation
+       (prepare_shaders=1) keeps the old on-demand optimization policy. */
+    if (g_settings.prepare_shaders == 2 && !g_pipeline.warm_skip && p->lib[0] && !p->so_layout) {
+        p->prep_opt = 1;
+        p->opt_wanted = 1;
+    }
     if (((const PfLoad*)ctx)->rebuild) pf_pipe_record(&p->k);
     pm_lock(&g_pipeline.pj_lock);
     if (!pipe_workers()) { /* made when a draw asks for it, then */
@@ -3904,6 +3977,7 @@ static void pf_load_pipe(void* ctx, const u64 m[5], const void* key, u32 keylen)
         free(p);
         return;
     }
+    if (p->prep_opt) g_pipeline.plib.opt_asked++;
     pipe_queue(p, 2);
     pm_unlock(&g_pipeline.pj_lock);
     p->next = g_pipeline.pf.pipes[bucket]; /* the workers don't use next */
@@ -4532,6 +4606,66 @@ static void pf_load_thread(void* arg) {
     pf_load(arg);
 }
 /* at the end of vk_pipeline_init: the files are read on a thread of its own, so startup doesn't wait for them */
+/* Launcher's optional first-run-only warm-up. The marker names the same device/driver/build identity as the main shader
+   file, but not its growing list of learned records: after one completed preparation later runs start directly and
+   serve new records through the normal stage-library/on-demand path. A GPU, driver or executable change invalidates it. */
+static void folio_warm_path(char* out, size_t n) {
+    snprintf(out, n, "%s/%s.%s.warmready", g_pipeline.cache_dir, g_exename, g_pipeline.driver_tag);
+    snx_path_native(out);
+}
+
+static void folio_warm_policy(void) {
+    const char* const mode = getenv("SCARLET_FOLIO_WARMUP_MODE");
+    char path[1400], key[1200], have[1200];
+    size_t guest = 0, got = 0;
+    g_pipeline.warm_first = mode && !strcmp(mode, "first");
+    if (!g_pipeline.warm_first || !g_pipeline.pf.on) return;
+    folio_warm_path(path, sizeof path);
+    vk_pipeline_file_key(key, sizeof key, &guest);
+    FILE* f = fopen(path, "rb");
+    if (f) {
+        got = fread(have, 1, sizeof have, f);
+        fclose(f);
+    }
+    if (got == strlen(key) && !memcmp(have, key, got)) {
+        g_pipeline.warm_skip = 1;
+        LOG("vulkan: shader warm-up mode=first: marker matches this GPU, driver and build; start directly, with the "
+            "cached stage libraries and normal on-demand links\n");
+    } else {
+        g_pipeline.warm_gpl = 1;
+        LOG("vulkan: shader warm-up mode=first: no valid first-run marker for this GPU, driver and build; preparing "
+            "reusable stage libraries once, then writing %s\n", path);
+    }
+}
+
+void vk_pipeline_warmup_mark(void) {
+    char path[1400], tmp[1440], key[1200];
+    size_t guest = 0;
+    if (!g_pipeline.warm_first || g_pipeline.warm_skip || !g_pipeline.pf.on) return;
+    folio_warm_path(path, sizeof path);
+    snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    vk_pipeline_file_key(key, sizeof key, &guest);
+    FILE* f = fopen(tmp, "wb");
+    if (!f) {
+        WARN("vulkan: first-run shader warm-up marker could not be written to %s\n", tmp);
+        return;
+    }
+    const size_t n = strlen(key);
+    const int ok = fwrite(key, 1, n, f) == n && fflush(f) == 0;
+    fclose(f);
+    remove(path);
+    if (!ok || rename(tmp, path) != 0) {
+        remove(tmp);
+        WARN("vulkan: first-run shader warm-up marker could not be committed to %s\n", path);
+        return;
+    }
+    g_pipeline.warm_skip = 1;
+    LOG("vulkan: first-run shader warm-up complete: %s written; later starts skip this preparation until the GPU, "
+        "driver or runtime changes\n", path);
+}
+
+int vk_pipeline_warmup_cached(void) { return g_pipeline.warm_skip; }
+
 static void pf_start_load(void) {
     pm_init(&g_pipeline.pf.file.lock);
     pm_init(&g_pipeline.pf.ship.lock);
@@ -4557,6 +4691,7 @@ static void pf_start_load(void) {
     snx_path_native(g_pipeline.pf.path);
     snx_path_native(g_pipeline.pf.ship_path);
     snx_path_native(g_pipeline.pf.scan_path);
+    folio_warm_policy();
     /* the files every driver shared before each had its own: a copy, the first time this driver runs, which its
        driver's next run finds as its own, and another starts over. Both, as the main file's records point into the
        shipped one by where its records start */

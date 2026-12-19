@@ -15,10 +15,10 @@ This repository preserves the Origins runtime adaptation, native input and contr
 
 Dependencies used by ScarletNX, including FFmpeg, SDL3, OpenSSL, SPIRV-Tools, Vulkan-Headers, FSR2, lunasvg, plutovg, zstd, and xxHash, retain their own versions, licenses, and notices as documented in the upstream CMake/CPM configuration, source-file headers, and `ScarletNX/docs/CREDITS.md`. This repository does not contain their build caches or binaries.
 
-## Storybook 0.1.6
+## Storybook 0.1.7
 
 - Project: [Zexyen/storybook](https://github.com/Zexyen/storybook)
-- Version used: [`v0.1.6`](https://github.com/Zexyen/storybook/tree/v0.1.6)
+- Version used: [`v0.1.7`](https://github.com/Zexyen/storybook/tree/v0.1.7)
 - License: GPL-3.0-or-later (GitHub metadata identifies GPL-3.0; the `or-later` declarations in individual file headers are preserved)
 - Relationship: ScarletFolio is an independent implementation, not an official fork of Storybook. Some specific implementations were modified and incorporated directly; other features only used its design, interaction, or optimization ideas without copying runtime code.
 
@@ -30,6 +30,7 @@ The following implementations were adapted from GPL-3.0-or-later source in Story
 |---|---|---|
 | `runtime/prompt_art.h`, `runtime/prompts.h`, `games/storybook/runtime/prompts.c` | `ScarletNX/src/nx/gpu/vk/prompt_art.h`, `prompt_patch.c`, `prompt_patch.h` | Retains the SDF glyph and atlas-cell approach; removes Book runtime/nnpad dependencies; connects the code to ScarletNX Vulkan texture uploads, this project's bindings, and prompt-style selection. |
 | `games/storybook/runtime/game_shim_eh.c`, `runtime/scene_step.h` | `hook-modules/src/origins_tuning.c` | Adapts the frame clock, cutscene stepping, and widescreen hooks so they build as a standalone ScarletNX hook module. |
+| `runtime/tex_decode.c` HDR colour-endpoint equations | `ScarletNX/src/nx/gpu/texture/astc_decode.glsl`, `ScarletNX/tests/support/astc.c` | Adapts the Khronos/Tegra LNS endpoint decoding for ASTC colour endpoint modes 2, 3, 7, 11, 14 and 15 into the GPU shader and CPU test reference. This decoder-completeness change does not resolve the tutorial parchment issue listed in the release notes. |
 
 These files remain available under GPL-3.0-or-later and retain their SPDX declarations. Storybook's runtime, generated code, game assets, and compiled output are not included in this repository.
 

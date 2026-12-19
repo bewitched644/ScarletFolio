@@ -123,3 +123,29 @@ int snx_splash_picture(const void* jpeg, size_t size, int side, int round, void*
     plutovg_surface_destroy(source);
     return 0;
 }
+
+int snx_splash_image_rgba(const void* image, size_t size, int width, int height, void* pixels, int stride) {
+    if (!image || !pixels || width <= 0 || height <= 0 || size > INT_MAX || stride < width * 4) return 1;
+    plutovg_surface_t* source = plutovg_surface_load_from_image_data(image, static_cast<int>(size));
+    if (!source) return 1;
+    if (plutovg_surface_get_width(source) != width || plutovg_surface_get_height(source) != height) {
+        plutovg_surface_destroy(source);
+        return 1;
+    }
+    const uint8_t* data = plutovg_surface_get_data(source);
+    const int from_stride = plutovg_surface_get_stride(source);
+    uint8_t* out = static_cast<uint8_t*>(pixels);
+    for (int y = 0; y < height; y++) {
+        const uint32_t* row = reinterpret_cast<const uint32_t*>(data + static_cast<size_t>(y) * from_stride);
+        uint8_t* dst = out + static_cast<size_t>(y) * stride;
+        for (int x = 0; x < width; x++) {
+            const uint32_t p = row[x];
+            dst[x * 4] = static_cast<uint8_t>(p >> 16);
+            dst[x * 4 + 1] = static_cast<uint8_t>(p >> 8);
+            dst[x * 4 + 2] = static_cast<uint8_t>(p);
+            dst[x * 4 + 3] = static_cast<uint8_t>(p >> 24);
+        }
+    }
+    plutovg_surface_destroy(source);
+    return 0;
+}

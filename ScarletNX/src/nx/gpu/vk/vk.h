@@ -3803,6 +3803,11 @@ void vk_tex_check_counts(u64* checks, u64* quiet, u64* quiet_wrong);
    and the presents a texture stayed quiet over */
 void vk_tex_full_counts(u64 out[6]);
 void vk_pipeline_save(int at_exit);
+/* explicit preparation finished: write the complete pipelines (or optimized GPL fallback links) to the driver's cache */
+void vk_pipeline_save_prepared(void);
+/* first-run-only launcher mode: whether this device/driver/build already has its completed warm-up marker, and its write */
+int vk_pipeline_warmup_cached(void);
+void vk_pipeline_warmup_mark(void);
 /* the shaders and pipelines this session made, held in memory while the game ran, written to the shader cache's file
    (pipeline_file.h's pf_save): when the game closes. Any thread */
 void vk_pipeline_file_save(void);

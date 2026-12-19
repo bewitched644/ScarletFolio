@@ -17,9 +17,11 @@
 
 static u32* g_atlas;
 static u32 g_version;
-static u8 g_image[SNX_UI_IMAGE_W * SNX_UI_IMAGE_H * 4];
+static u8 g_image[SNX_UI_PAGE_W * SNX_UI_PAGE_H * 4];
 static int g_image_set;
+static int g_image_is_page; /* the full cache page, not a legacy thumbnail or cover */
 static u32 g_image_version;
+static int g_image_dirty_x, g_image_dirty_y, g_image_dirty_w, g_image_dirty_h;
 static int g_atlas_h; /* g_atlas's rows */
 #define UI_PICTURE_Y SNX_UI_PICTURE_Y
 #define UI_ROWS      (UI_PICTURE_Y + SNX_UI_PICTURE) /* the atlas's */
@@ -96,14 +98,75 @@ int ui_image_part(SnxUiList* l, float x, float y, float w, float h, int u, int v
     ui_quad_add(l, x, y, w, h, u, v, uw, vh, 0xFFFFFFFFu, 0, UI_IMAGE, UI_ATLAS, 0);
     return 1;
 }
+int ui_page(SnxUiList* l, float x, float y, float w, float h) {
+    if (!g_image_set) return 0;
+    ui_quad_add(l, x, y, w, h, 0, 0, SNX_UI_PAGE_W, SNX_UI_PAGE_H, 0xFFFFFFFFu, 0, UI_IMAGE, UI_ATLAS, 0);
+    return 1;
+}
+static void image_dirty_add(int x, int y, int w, int h) {
+    int right, bottom;
+    if (w <= 0 || h <= 0) return;
+    if (g_image_dirty_w <= 0 || g_image_dirty_h <= 0) {
+        g_image_dirty_x = x;
+        g_image_dirty_y = y;
+        g_image_dirty_w = w;
+        g_image_dirty_h = h;
+        return;
+    }
+    right = g_image_dirty_x + g_image_dirty_w > x + w ? g_image_dirty_x + g_image_dirty_w : x + w;
+    bottom = g_image_dirty_y + g_image_dirty_h > y + h ? g_image_dirty_y + g_image_dirty_h : y + h;
+    if (x < g_image_dirty_x) g_image_dirty_x = x;
+    if (y < g_image_dirty_y) g_image_dirty_y = y;
+    g_image_dirty_w = right - g_image_dirty_x;
+    g_image_dirty_h = bottom - g_image_dirty_y;
+}
+void ui_page_set(const u8* rgba) {
+    g_image_set = rgba != NULL;
+    g_image_is_page = rgba != NULL;
+    if (rgba) {
+        memcpy(g_image, rgba, sizeof g_image);
+        image_dirty_add(0, 0, SNX_UI_PAGE_W, SNX_UI_PAGE_H);
+    }
+    ++g_image_version;
+}
+void ui_page_patch(const u8* rgba, int x, int y, int w, int h) {
+    int row;
+    if (!rgba || w <= 0 || h <= 0) return;
+    if (x < 0 || y < 0 || x + w > SNX_UI_PAGE_W || y + h > SNX_UI_PAGE_H) return;
+    if (!g_image_set || !g_image_is_page) {
+        ui_page_set(rgba);
+        return;
+    }
+    for (row = 0; row < h; ++row)
+        memcpy(g_image + ((size_t)(y + row) * SNX_UI_PAGE_W + (size_t)x) * 4,
+               rgba + ((size_t)(y + row) * SNX_UI_PAGE_W + (size_t)x) * 4, (size_t)w * 4);
+    image_dirty_add(x, y, w, h);
+    ++g_image_version;
+}
 void ui_image_set(const u8* rgba) {
     g_image_set = rgba != NULL;
-    if (rgba) memcpy(g_image, rgba, sizeof g_image);
+    g_image_is_page = 0;
+    if (rgba) {
+        memcpy(g_image, rgba, (size_t)SNX_UI_IMAGE_W * SNX_UI_IMAGE_H * 4);
+        image_dirty_add(0, 0, SNX_UI_IMAGE_W, SNX_UI_IMAGE_H);
+    }
     ++g_image_version;
 }
 const u8* ui_image_get(u32* version) {
     *version = g_image_version;
     return g_image_set ? g_image : NULL;
+}
+int ui_image_dirty(int* x, int* y, int* w, int* h) {
+    if (g_image_dirty_w <= 0 || g_image_dirty_h <= 0) return 0;
+    if (x) *x = g_image_dirty_x;
+    if (y) *y = g_image_dirty_y;
+    if (w) *w = g_image_dirty_w;
+    if (h) *h = g_image_dirty_h;
+    return 1;
+}
+void ui_image_sent(u32 version) {
+    if (version != g_image_version) return;
+    g_image_dirty_x = g_image_dirty_y = g_image_dirty_w = g_image_dirty_h = 0;
 }
 
 u32* ui_atlas_make(int* out_rows) {

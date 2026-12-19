@@ -69,12 +69,12 @@ layout(binding = 3, std430) restrict buffer Choices {
     uint choices[];
 };
 
-/* The block being decoded: astc_decode.glsl's 39 words (its F_ fields), which astc.comp keeps for a tile of 64 blocks
+/* The block being decoded: astc_decode.glsl's 55 words (its F_ fields), which astc.comp keeps for a tile of 64 blocks
    in the workgroup's shared memory. Here they are the invocation's own. Shared memory is what a GPU has least of: 10
    KB a workgroup held a GeForce GT 1030 to a fifth fewer blocks in flight through the encoder, which is nearly all of
    this shader's time (the encoder alone, with that much shared memory declared and not used, took 285 ms where it
    had taken 230) */
-uint astc_block[39];
+uint astc_block[55];
 #define TILE(field, slot) astc_block[(field) + (slot)]
 #define ASTC_SLOT 0u
 

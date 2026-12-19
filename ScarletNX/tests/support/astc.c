@@ -9,9 +9,9 @@
 /* ASTC decoding on the CPU: the reference the tests hold the compute shader astc.comp to, byte for byte. It follows Eden's CPU decoder, and
    differs from it where Eden's shader and CPU decoder disagree, so that both give the same bytes: a block whose
    mode and weights leave no room for its color data is an error (as in the shader), and texels are converted to
-   8 bits the way astc.comp does it (as a UNORM16 value rounded to nearest), in integers. Where Eden decodes HDR
-   endpoints and makes errors transparent black, this follows the LDR profile, as the hardware's decode is taken
-   to: errors and HDR partitions are opaque magenta. */
+   8 bits the way astc.comp does it (as a UNORM16 value rounded to nearest), in integers. Invalid blocks are
+   transparent black as Tegra and Storybook 0.1.7 decode them; HDR colour endpoint modes 2, 3, 7, 11, 14 and 15 are
+   decoded as Tegra does in LDR textures, using Storybook's port of the Khronos HDR endpoint equations. */
 #include "astc.h"
 #include <string.h>
 
@@ -525,9 +525,108 @@ static void clamp_byte(int e[4]) {
     for (i = 0; i < 4; i++) e[i] = clamp_i(e[i], 0, 255);
 }
 
-/* the two 8 bit endpoints of an LDR partition, in A, R, G, B order. vals advances past the color values the mode
-   takes, an HDR mode's too */
-static void compute_endpoints(int e0[4], int e1[4], const u32** vals, u32 cem) {
+/* HDR endpoint decoding, ported with Storybook 0.1.7's runtime/tex_decode.c from the Khronos Data Format
+   Specification. HDR channels are 12-bit LNS values; LDR channels remain bytes. Output arrays here are R,G,B,A and
+   the return value is Storybook's flags: bit 0 R/G/B HDR, bit 1 A HDR. */
+static int hdr_clamp12(int v) { return v < 0 ? 0 : v > 0xFFF ? 0xFFF : v; }
+static int hdr_sext(int v, int bits) { return (v ^ (1 << (bits - 1))) - (1 << (bits - 1)); }
+static void hdr_rgbo_cpu(const int *v, int *e0, int *e1) {
+    int modeval = ((v[0] & 0xC0) >> 6) | ((v[1] & 0x80) >> 5) | ((v[2] & 0x80) >> 4), majcomp, mode, t;
+    if ((modeval & 0xC) != 0xC) { majcomp = modeval >> 2; mode = modeval & 3; }
+    else if (modeval != 0xF) { majcomp = modeval & 3; mode = 4; }
+    else { majcomp = 0; mode = 5; }
+    int red = v[0] & 0x3F, green = v[1] & 0x1F, blue = v[2] & 0x1F, scale = v[3] & 0x1F;
+    int x0 = (v[1] >> 6) & 1, x1 = (v[1] >> 5) & 1, x2 = (v[2] >> 6) & 1, x3 = (v[2] >> 5) & 1;
+    int x4 = (v[3] >> 7) & 1, x5 = (v[3] >> 6) & 1, x6 = (v[3] >> 5) & 1, ohm = 1 << mode;
+    if (ohm & 0x30) green |= x0 << 6;
+    if (ohm & 0x3A) green |= x1 << 5;
+    if (ohm & 0x30) blue |= x2 << 6;
+    if (ohm & 0x3A) blue |= x3 << 5;
+    if (ohm & 0x3D) scale |= x6 << 5;
+    if (ohm & 0x2D) scale |= x5 << 6;
+    if (ohm & 0x04) scale |= x4 << 7;
+    if (ohm & 0x3B) red |= x4 << 6;
+    if (ohm & 0x04) red |= x3 << 6;
+    if (ohm & 0x10) red |= x5 << 7;
+    if (ohm & 0x0F) red |= x2 << 7;
+    if (ohm & 0x05) red |= x1 << 8;
+    if (ohm & 0x0A) red |= x0 << 8;
+    if (ohm & 0x05) red |= x0 << 9;
+    if (ohm & 0x02) red |= x6 << 9;
+    if (ohm & 0x01) red |= x3 << 10;
+    if (ohm & 0x02) red |= x5 << 10;
+    { static const int sh[6] = {1, 1, 2, 3, 4, 5}; red <<= sh[mode]; green <<= sh[mode]; blue <<= sh[mode]; scale <<= sh[mode]; }
+    if (mode != 5) { green = red - green; blue = red - blue; }
+    if (majcomp == 1) { t = red; red = green; green = t; } else if (majcomp == 2) { t = red; red = blue; blue = t; }
+    e1[0] = hdr_clamp12(red); e1[1] = hdr_clamp12(green); e1[2] = hdr_clamp12(blue);
+    e0[0] = hdr_clamp12(red - scale); e0[1] = hdr_clamp12(green - scale); e0[2] = hdr_clamp12(blue - scale);
+}
+static void hdr_rgb_cpu(const int *v, int *e0, int *e1) {
+    int modeval = ((v[1] & 0x80) >> 7) | ((v[2] & 0x80) >> 6) | ((v[3] & 0x80) >> 5), majcomp = ((v[4] & 0x80) >> 7) | ((v[5] & 0x80) >> 6), t;
+    if (majcomp == 3) {
+        e0[0] = v[0] << 4; e0[1] = v[2] << 4; e0[2] = (v[4] & 0x7F) << 5;
+        e1[0] = v[1] << 4; e1[1] = v[3] << 4; e1[2] = (v[5] & 0x7F) << 5;
+        return;
+    }
+    static const int dbits[8] = {7, 6, 7, 6, 5, 6, 5, 6};
+    int a = v[0] | ((v[1] & 0x40) << 2), b0 = v[2] & 0x3F, b1 = v[3] & 0x3F, c = v[1] & 0x3F, d0 = v[4] & 0x1F, d1 = v[5] & 0x1F;
+    int x0 = (v[2] >> 6) & 1, x1 = (v[3] >> 6) & 1, x2 = (v[4] >> 6) & 1, x3 = (v[5] >> 6) & 1, x4 = (v[4] >> 5) & 1, x5 = (v[5] >> 5) & 1, ohm = 1 << modeval;
+    if (ohm & 0xA4) a |= x0 << 9;
+    if (ohm & 0x08) a |= x2 << 9;
+    if (ohm & 0x50) a |= x4 << 9;
+    if (ohm & 0x50) a |= x5 << 10;
+    if (ohm & 0xA0) a |= x1 << 10;
+    if (ohm & 0xC0) a |= x2 << 11;
+    if (ohm & 0x04) c |= x1 << 6;
+    if (ohm & 0xE8) c |= x3 << 6;
+    if (ohm & 0x20) c |= x2 << 7;
+    if (ohm & 0x5B) { b0 |= x0 << 6; b1 |= x1 << 6; }
+    if (ohm & 0x12) { b0 |= x2 << 7; b1 |= x3 << 7; }
+    if (ohm & 0xAF) { d0 |= x4 << 5; d1 |= x5 << 5; }
+    if (ohm & 0x05) { d0 |= x2 << 6; d1 |= x3 << 6; }
+    d0 = hdr_sext(d0, dbits[modeval]); d1 = hdr_sext(d1, dbits[modeval]);
+    int sh = (modeval >> 1) ^ 3;
+    a <<= sh; b0 <<= sh; b1 <<= sh; c <<= sh; d0 <<= sh; d1 <<= sh;
+    int r1 = a, g1 = a - b0, bl1 = a - b1, r0 = a - c, g0 = a - b0 - c - d0, bl0 = a - b1 - c - d1;
+    r0 = hdr_clamp12(r0); g0 = hdr_clamp12(g0); bl0 = hdr_clamp12(bl0);
+    r1 = hdr_clamp12(r1); g1 = hdr_clamp12(g1); bl1 = hdr_clamp12(bl1);
+    if (majcomp == 1) { t = r0; r0 = g0; g0 = t; t = r1; r1 = g1; g1 = t; }
+    else if (majcomp == 2) { t = r0; r0 = bl0; bl0 = t; t = r1; r1 = bl1; bl1 = t; }
+    e0[0] = r0; e0[1] = g0; e0[2] = bl0; e1[0] = r1; e1[1] = g1; e1[2] = bl1;
+}
+static void hdr_alpha_cpu(int v6, int v7, int *a0, int *a1) {
+    int sel = ((v6 >> 7) & 1) | ((v7 >> 6) & 2);
+    v6 &= 0x7F; v7 &= 0x7F;
+    if (sel == 3) { *a0 = v6 << 5; *a1 = v7 << 5; return; }
+    v6 |= (v7 << (sel + 1)) & 0x780;
+    v7 &= 0x3F >> sel; v7 ^= 32 >> sel; v7 -= 32 >> sel;
+    v6 <<= 4 - sel; v7 <<= 4 - sel; v7 += v6;
+    *a0 = v6; *a1 = hdr_clamp12(v7);
+}
+static int hdr_endpoints_cpu(int cem, const int *v, int *e0, int *e1) {
+    switch (cem) {
+    case 2: {
+        int y0, y1;
+        if (v[1] >= v[0]) { y0 = v[0] << 4; y1 = v[1] << 4; } else { y0 = (v[1] << 4) + 8; y1 = (v[0] << 4) - 8; }
+        e0[0] = e0[1] = e0[2] = y0; e1[0] = e1[1] = e1[2] = y1; e0[3] = e1[3] = 0x780; return 3;
+    }
+    case 3: {
+        int y0, d;
+        if (v[0] & 0x80) { y0 = ((v[1] & 0xE0) << 4) | ((v[0] & 0x7F) << 2); d = (v[1] & 0x1F) << 2; }
+        else { y0 = ((v[1] & 0xF0) << 4) | ((v[0] & 0x7F) << 1); d = (v[1] & 0x0F) << 1; }
+        e0[0] = e0[1] = e0[2] = y0; e1[0] = e1[1] = e1[2] = hdr_clamp12(y0 + d); e0[3] = e1[3] = 0x780; return 3;
+    }
+    case 7: hdr_rgbo_cpu(v, e0, e1); e0[3] = e1[3] = 0x780; return 3;
+    case 11: hdr_rgb_cpu(v, e0, e1); e0[3] = e1[3] = 0x780; return 3;
+    case 14: hdr_rgb_cpu(v, e0, e1); e0[3] = v[6]; e1[3] = v[7]; return 1;
+    case 15: hdr_rgb_cpu(v, e0, e1); hdr_alpha_cpu(v[6], v[7], &e0[3], &e1[3]); return 3;
+    }
+    return 0;
+}
+
+/* the two endpoints of a partition, in A, R, G, B order. vals advances past the color values the mode takes.
+   Returns the HDR flags: bit 0 R/G/B, bit 1 A. HDR channels hold 12-bit LNS values and LDR channels bytes. */
+static int compute_endpoints(int e0[4], int e1[4], const u32** vals, u32 cem) {
     static const u32 counts[16] = {2, 2, 2, 2, 4, 4, 4, 4, 6, 6, 6, 6, 8, 8, 8, 8};
     u32 u[8], i;
     int v[8];
@@ -536,6 +635,13 @@ static void compute_endpoints(int e0[4], int e1[4], const u32** vals, u32 cem) {
         v[i] = (int)u[i];
     }
     *vals += counts[cem];
+    if (is_hdr_mode(cem)) {
+        int h0[4] = {0, 0, 0, 0}, h1[4] = {0, 0, 0, 0};
+        const int hdr = hdr_endpoints_cpu((int)cem, v, h0, h1);
+        set4(e0, h0[3], h0[0], h0[1], h0[2]);
+        set4(e1, h1[3], h1[0], h1[1], h1[2]);
+        return hdr;
+    }
     switch (cem) {
     case 0:
         set4(e0, 0xFF, v[0], v[0], v[0]);
@@ -615,20 +721,31 @@ static void compute_endpoints(int e0[4], int e1[4], const u32** vals, u32 cem) {
         clamp_byte(e0);
         clamp_byte(e1);
         break;
-    default:
-        /* HDR modes 2, 3, 7, 11, 14 and 15: the error color on the partition's texels, as in the LDR profile */
-        break;
+    default: break;
     }
+    return 0;
 }
 
 /* a UNORM16 value to 8 bits, rounded to nearest (astc_decode.glsl's Unorm16To8, which has no division) */
 static u32 unorm16_to_8(u32 c) { return (c * 255 + 32767) / 65535; }
+/* LNS16 -> half -> [0,1] -> round(x * 255), exactly as astc_decode.glsl's LnsToU8 and Storybook's lns_to_u8. */
+static u32 lns_to_u8(u32 c) {
+    const u32 E = (c >> 11) & 0x1F, m = c & 0x7FF;
+    const u32 mt = m < 512 ? 3 * m : m < 1536 ? 4 * m - 512 : 5 * m - 2048;
+    u32 h = (E << 10) + (mt >> 3);
+    if (h > 0x7BFF) h = 0x7BFF;
+    const u32 e = h >> 10, mant = h & 0x3FF;
+    if (e >= 15) return 255;
+    float f = (float)(e == 0 ? mant : 1024 + mant);
+    const int sh = e == 0 ? 24 : 25 - (int)e;
+    for (int k = 0; k < sh; k++) f *= 0.5f;
+    return (u32)(f * 255.0f + 0.5f);
+}
 
 static u32 pack(u32 a, u32 r, u32 g, u32 b) { return r | g << 8 | b << 16 | a << 24; }
 
-/* the LDR profile's error color, opaque magenta: illegal blocks, HDR void extents and the texels of HDR
-   partitions */
-#define ERROR_COLOR 0xFFFF00FFu
+/* Invalid blocks: transparent black, as Tegra decodes them and as Storybook 0.1.7's tex_decode.c does. */
+#define ERROR_COLOR 0x00000000u
 
 static void fill(u32 out[144], u32 n, u32 rgba) {
     u32 i;
@@ -646,7 +763,7 @@ static void decompress_block(const u8 in[16], u32 bw, u32 bh, int srgb, u32 out[
     u32 partitions, partition_index = 0, cem[4] = {0, 0, 0, 0}, base_cem = 0, base_mode, weight_bits;
     u32 extra_cem_bits = 0, plane_bits, color_bits, plane_idx, color_values[32], i, j, c, pos = 0;
     u32 weight_grid[2][144];
-    int remaining, endpoints[4][2][4];
+    int remaining, endpoints[4][2][4], hdr[4] = {0, 0, 0, 0};
     u8 color_data[16], weight_data[16];
     const u32* vals;
 
@@ -740,7 +857,8 @@ static void decompress_block(const u8 in[16], u32 bw, u32 bh, int srgb, u32 out[
     }
     decode_color_values(color_values, color_data, cem, partitions, color_bits);
     vals = color_values;
-    for (i = 0; i < partitions; i++) compute_endpoints(endpoints[i][0], endpoints[i][1], &vals, cem[i]);
+    for (i = 0; i < partitions; i++)
+        hdr[i] = compute_endpoints(endpoints[i][0], endpoints[i][1], &vals, cem[i]);
     if (ends) {
         memcpy(ends, endpoints, sizeof endpoints);
         *nparts = partitions;
@@ -763,15 +881,18 @@ static void decompress_block(const u8 in[16], u32 bw, u32 bh, int srgb, u32 out[
     for (j = 0; j < bh; j++)
         for (i = 0; i < bw; i++) {
             u32 part = select_partition(partition_index, i, j, partitions, bw * bh < 32), px[4];
-            if (is_hdr_mode(cem[part])) {
-                out[j * bw + i] = ERROR_COLOR;
-                continue;
-            }
             for (c = 0; c < 4; c++) {
                 u32 plane = wp.dual_plane && ((plane_idx + 1) & 3) == c;
                 u32 w = weight_grid[plane][j * bw + i];
                 u32 C0 = (u32)endpoints[part][0][c], C1 = (u32)endpoints[part][1][c];
-                if (srgb && c != 0) {
+                if ((hdr[part] >> (c == 0 ? 1 : 0)) & 1) {
+                    const u32 E0 = C0 << 4, E1 = C1 << 4; /* 12-bit LNS endpoints widened to 16 bits */
+                    px[c] = lns_to_u8((E0 * (64 - w) + E1 * w + 32) / 64);
+                } else if (hdr[part] != 0) {
+                    /* mode 14's LDR alpha, rounded as Storybook's HDR path does */
+                    const u32 v16 = (C0 * 0x101 * (64 - w) + C1 * 0x101 * w + 32) / 64;
+                    px[c] = v16 == 65535 ? 255 : (v16 * 255 + 32768) >> 16;
+                } else if (srgb && c != 0) {
                     px[c] = (((C0 << 8) | 0x80) * (64 - w) + ((C1 << 8) | 0x80) * w + 32) / 64 >> 8;
                 } else {
                     px[c] = unorm16_to_8((C0 * 0x101 * (64 - w) + C1 * 0x101 * w + 32) / 64);

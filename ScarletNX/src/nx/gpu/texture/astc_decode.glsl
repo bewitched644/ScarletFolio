@@ -34,9 +34,10 @@
 #define QUINT 1u
 #define TRIT 2u
 
-/* the LDR profile's error color, opaque magenta (R in the low byte): illegal blocks, HDR void extents and the
-   texels of HDR partitions. Eden's is transparent black */
-#define ERROR_COLOR 0xFFFF00FFu
+/* Invalid ASTC blocks decode to transparent black (R, G, B and A zero). The LDR profile calls for opaque magenta,
+   but Tegra decodes invalid blocks as transparent black; Storybook 0.1.7's tex_decode.c does the same. Valid HDR
+   endpoint modes are decoded below as Tegra does in LDR formats, rather than sent here as errors. */
+#define ERROR_COLOR 0x00000000u
 
 /* the block, and the bit stream being decoded from it, consumed from the low end of x */
 uvec4 blk;
@@ -63,6 +64,13 @@ uint q_jm, q_js, q_c, q_mb, q_sb, q_bmask, q_amask, q_ahi, q_adj;
 #define F_STEP_CD 36u  /* and c and d, 0 in the lanes of partitions the block doesn't have */
 #define F_RSTEP_CD 37u
 #define F_ROW_CD 38u
+/* HDR endpoint modes hold 12-bit values (LDR channels of a mixed mode keep their 8 bits). Store each endpoint as
+   R|G<<16 and B|A<<16 in two words, for the low and high endpoint of each of four partitions. F_INFO bits 16..23
+   hold each partition's HDR-channel flags: bit 0 R, G and B, bit 1 A. LDR partitions never read these fields. */
+#define F_HR0 39u
+#define F_HR1 43u
+#define F_HB0 47u
+#define F_HB1 51u
 /* the slot this invocation decodes into: its own of the tile (astc.comp), or the one astc_bc7.comp has */
 #ifndef ASTC_SLOT
 #define ASTC_SLOT gl_LocalInvocationIndex
@@ -264,12 +272,135 @@ uint PackClampedRGB(int r, int g, int b, uint a) {
     return PackRGBA(uint(clamp(r, 0, 255)), uint(clamp(g, 0, 255)), uint(clamp(b, 0, 255)), a);
 }
 
-/* the two endpoints of a partition with endpoint mode cem, from its values at off; HDR modes (2, 3, 7, 11, 14 and
-   15, the bits of 0xC88C) are the error color, as in the LDR profile, which interpolates to itself */
-uvec2 ComputeEndpoints(uint cem, uint off) {
-    if (((0xC88Cu >> cem) & 1u) != 0u) {
-        return uvec2(ERROR_COLOR, ERROR_COLOR);
+/* HDR colour endpoint modes, ported from Storybook 0.1.7's runtime/tex_decode.c (the Khronos Data Format
+   Specification's HDR endpoint decoding). Tegra decodes these modes in LDR textures too. Values are 12-bit LNS
+   channels; alpha is either LNS or an LDR byte, as the flags in F_INFO say. Returned RGB endpoints are packed as
+   e0 R|G<<16, e0 B, e1 R|G<<16, e1 B. */
+int Clamp12(int v) { return v < 0 ? 0 : v > 0xFFF ? 0xFFF : v; }
+int SignExtend(int v, int bits) { return (v ^ (1 << (bits - 1))) - (1 << (bits - 1)); }
+uvec4 HdrRgbo(uint v0, uint v1, uint v2, uint v3) {
+    const int modeval = int(((v0 >> 6u) & 3u) | ((v1 >> 5u) & 4u) | ((v2 >> 4u) & 8u));
+    const int majcomp = (modeval & 0xC) != 0xC ? modeval >> 2 : modeval != 0xF ? modeval & 3 : 0;
+    const int mode = (modeval & 0xC) != 0xC ? modeval & 3 : modeval != 0xF ? 4 : 5;
+    int red = int(v0 & 0x3Fu), green = int(v1 & 0x1Fu), blue = int(v2 & 0x1Fu), scale = int(v3 & 0x1Fu);
+    const int x0 = int((v1 >> 6u) & 1u), x1 = int((v1 >> 5u) & 1u), x2 = int((v2 >> 6u) & 1u);
+    const int x3 = int((v2 >> 5u) & 1u), x4 = int((v3 >> 7u) & 1u), x5 = int((v3 >> 6u) & 1u), x6 = int((v3 >> 5u) & 1u);
+    const int ohm = 1 << mode;
+    if ((ohm & 0x30) != 0) green |= x0 << 6;
+    if ((ohm & 0x3A) != 0) green |= x1 << 5;
+    if ((ohm & 0x30) != 0) blue |= x2 << 6;
+    if ((ohm & 0x3A) != 0) blue |= x3 << 5;
+    if ((ohm & 0x3D) != 0) scale |= x6 << 5;
+    if ((ohm & 0x2D) != 0) scale |= x5 << 6;
+    if ((ohm & 0x04) != 0) scale |= x4 << 7;
+    if ((ohm & 0x3B) != 0) red |= x4 << 6;
+    if ((ohm & 0x04) != 0) red |= x3 << 6;
+    if ((ohm & 0x10) != 0) red |= x5 << 7;
+    if ((ohm & 0x0F) != 0) red |= x2 << 7;
+    if ((ohm & 0x05) != 0) red |= x1 << 8;
+    if ((ohm & 0x0A) != 0) red |= x0 << 8;
+    if ((ohm & 0x05) != 0) red |= x0 << 9;
+    if ((ohm & 0x02) != 0) red |= x6 << 9;
+    if ((ohm & 0x01) != 0) red |= x3 << 10;
+    if ((ohm & 0x02) != 0) red |= x5 << 10;
+    const int sh = mode < 2 ? 1 : mode;
+    red <<= sh;
+    green <<= sh;
+    blue <<= sh;
+    scale <<= sh;
+    if (mode != 5) {
+        green = red - green;
+        blue = red - blue;
     }
+    if (majcomp == 1) {
+        const int t = red;
+        red = green;
+        green = t;
+    } else if (majcomp == 2) {
+        const int t = red;
+        red = blue;
+        blue = t;
+    }
+    const uint r0 = uint(Clamp12(red - scale)), g0 = uint(Clamp12(green - scale)), b0 = uint(Clamp12(blue - scale));
+    const uint r1 = uint(Clamp12(red)), g1 = uint(Clamp12(green)), b1 = uint(Clamp12(blue));
+    return uvec4(r0 | g0 << 16u, b0, r1 | g1 << 16u, b1);
+}
+uvec4 HdrRgb(uint v0, uint v1, uint v2, uint v3, uint v4, uint v5) {
+    const int modeval = int(((v1 >> 7u) & 1u) | ((v2 >> 6u) & 2u) | ((v3 >> 5u) & 4u));
+    const int majcomp = int(((v4 >> 7u) & 1u) | ((v5 >> 6u) & 2u));
+    if (majcomp == 3) {
+        const uint r0 = v0 << 4u, g0 = v2 << 4u, b0 = (v4 & 0x7Fu) << 5u;
+        const uint r1 = v1 << 4u, g1 = v3 << 4u, b1 = (v5 & 0x7Fu) << 5u;
+        return uvec4(r0 | g0 << 16u, b0, r1 | g1 << 16u, b1);
+    }
+    int a = int(v0 | ((v1 & 0x40u) << 2u)), b0 = int(v2 & 0x3Fu), b1 = int(v3 & 0x3Fu), c = int(v1 & 0x3Fu);
+    int d0 = int(v4 & 0x1Fu), d1 = int(v5 & 0x1Fu);
+    const int x0 = int((v2 >> 6u) & 1u), x1 = int((v3 >> 6u) & 1u), x2 = int((v4 >> 6u) & 1u);
+    const int x3 = int((v5 >> 6u) & 1u), x4 = int((v4 >> 5u) & 1u), x5 = int((v5 >> 5u) & 1u);
+    const int ohm = 1 << modeval;
+    if ((ohm & 0xA4) != 0) a |= x0 << 9;
+    if ((ohm & 0x08) != 0) a |= x2 << 9;
+    if ((ohm & 0x50) != 0) a |= x4 << 9;
+    if ((ohm & 0x50) != 0) a |= x5 << 10;
+    if ((ohm & 0xA0) != 0) a |= x1 << 10;
+    if ((ohm & 0xC0) != 0) a |= x2 << 11;
+    if ((ohm & 0x04) != 0) c |= x1 << 6;
+    if ((ohm & 0xE8) != 0) c |= x3 << 6;
+    if ((ohm & 0x20) != 0) c |= x2 << 7;
+    if ((ohm & 0x5B) != 0) {
+        b0 |= x0 << 6;
+        b1 |= x1 << 6;
+    }
+    if ((ohm & 0x12) != 0) {
+        b0 |= x2 << 7;
+        b1 |= x3 << 7;
+    }
+    if ((ohm & 0xAF) != 0) {
+        d0 |= x4 << 5;
+        d1 |= x5 << 5;
+    }
+    if ((ohm & 0x05) != 0) {
+        d0 |= x2 << 6;
+        d1 |= x3 << 6;
+    }
+    const int db = modeval == 4 || modeval == 6 ? 5 : modeval == 1 || modeval == 3 || modeval == 5 || modeval == 7 ? 6 : 7;
+    d0 = SignExtend(d0, db);
+    d1 = SignExtend(d1, db);
+    const int sh = (modeval >> 1) ^ 3;
+    a <<= sh;
+    b0 <<= sh;
+    b1 <<= sh;
+    c <<= sh;
+    d0 <<= sh;
+    d1 <<= sh;
+    int r0 = Clamp12(a - c), g0 = Clamp12(a - b0 - c - d0), bl0 = Clamp12(a - b1 - c - d1);
+    int r1 = Clamp12(a), g1 = Clamp12(a - b0), bl1 = Clamp12(a - b1);
+    if (majcomp == 1) {
+        int t = r0; r0 = g0; g0 = t;
+        t = r1; r1 = g1; g1 = t;
+    } else if (majcomp == 2) {
+        int t = r0; r0 = bl0; bl0 = t;
+        t = r1; r1 = bl1; bl1 = t;
+    }
+    return uvec4(uint(r0) | uint(g0) << 16u, uint(bl0), uint(r1) | uint(g1) << 16u, uint(bl1));
+}
+uvec2 HdrAlpha(uint v6, uint v7) {
+    const uint sel = ((v6 >> 7u) & 1u) | ((v7 >> 6u) & 2u);
+    int a = int(v6 & 0x7Fu), b = int(v7 & 0x7Fu);
+    if (sel == 3u) return uvec2(uint(a << 5), uint(b << 5));
+    a |= (b << int(sel + 1u)) & 0x780;
+    b &= int(0x3Fu >> sel);
+    b ^= int(32u >> sel);
+    b -= int(32u >> sel); /* signed: the borrow can make this negative before a is added */
+    const int sh = 4 - int(sel);
+    a <<= sh;
+    b <<= sh;
+    b += a;
+    return uvec2(uint(a), uint(Clamp12(b)));
+}
+
+/* the two packed RGBA8 endpoints of an LDR partition with endpoint mode cem, from its values at off */
+uvec2 ComputeLdrEndpoints(uint cem, uint off) {
     const uint qa = Read32At(ASTC_SLOT, off), qb = Read32At(ASTC_SLOT, off + 4u);
     const uint v0 = Bits(qa, 0u, 8u), v1 = Bits(qa, 8u, 8u), v2 = Bits(qa, 16u, 8u), v3 = qa >> 24u;
     const uint v4 = Bits(qb, 0u, 8u), v5 = Bits(qb, 8u, 8u), v6 = Bits(qb, 16u, 8u), v7 = qb >> 24u;
@@ -324,13 +455,92 @@ uvec2 ComputeEndpoints(uint cem, uint off) {
     }
 }
 
+/* Compute one partition's endpoints. LDR modes keep the packed RGBA8 fast path; HDR modes store their wider
+   endpoints in F_HR0/F_HB0 and F_HR1/F_HB1 and return the HDR flags for F_INFO. */
+uint StoreEndpoints(uint cem, uint off, uint part, uint slot) {
+    if (((0xC88Cu >> cem) & 1u) == 0u) {
+        const uvec2 E = ComputeLdrEndpoints(cem, off);
+        TILE(F_E0 + part, slot) = E.x;
+        TILE(F_E1 + part, slot) = E.y;
+        return 0u;
+    }
+    const uint qa = Read32At(slot, off), qb = Read32At(slot, off + 4u);
+    const uint v0 = Bits(qa, 0u, 8u), v1 = Bits(qa, 8u, 8u), v2 = Bits(qa, 16u, 8u), v3 = qa >> 24u;
+    const uint v4 = Bits(qb, 0u, 8u), v5 = Bits(qb, 8u, 8u), v6 = Bits(qb, 16u, 8u), v7 = qb >> 24u;
+    uint a0 = 0x780u, a1 = 0x780u, flags = 3u;
+    uvec4 h = uvec4(0u);
+    if (cem == 2u) {
+        uint y0, y1;
+        if (v1 >= v0) {
+            y0 = v0 << 4u;
+            y1 = v1 << 4u;
+        } else {
+            y0 = (v1 << 4u) + 8u;
+            y1 = (v0 << 4u) - 8u;
+        }
+        h = uvec4(y0 | y0 << 16u, y0, y1 | y1 << 16u, y1);
+    } else if (cem == 3u) {
+        uint y0, d;
+        if ((v0 & 0x80u) != 0u) {
+            y0 = ((v1 & 0xE0u) << 4u) | ((v0 & 0x7Fu) << 2u);
+            d = (v1 & 0x1Fu) << 2u;
+        } else {
+            y0 = ((v1 & 0xF0u) << 4u) | ((v0 & 0x7Fu) << 1u);
+            d = (v1 & 0x0Fu) << 1u;
+        }
+        const uint y1 = uint(Clamp12(int(y0 + d)));
+        h = uvec4(y0 | y0 << 16u, y0, y1 | y1 << 16u, y1);
+    } else if (cem == 7u) {
+        h = HdrRgbo(v0, v1, v2, v3);
+    } else {
+        h = HdrRgb(v0, v1, v2, v3, v4, v5);
+        if (cem == 14u) {
+            a0 = v6;
+            a1 = v7;
+            flags = 1u;
+        } else if (cem == 15u) {
+            const uvec2 a = HdrAlpha(v6, v7);
+            a0 = a.x;
+            a1 = a.y;
+        }
+    }
+    TILE(F_HR0 + part, slot) = h.x;
+    TILE(F_HB0 + part, slot) = h.y | a0 << 16u;
+    TILE(F_HR1 + part, slot) = h.z;
+    TILE(F_HB1 + part, slot) = h.w | a1 << 16u;
+    return flags;
+}
+
 /* a UNORM16 value to 8 bits, rounded to nearest, as storing value / 65535 into an RGBA8 image does in Eden:
    (c * 255 + 32767) / 65535 without the division, the same for every c up to 65535 */
 uint Unorm16To8(uint c) {
     return (c * 255u + 32895u) >> 16u;
 }
 
-/* a block of one color (a void extent, or the error color): one partition whose endpoints are both the color, which
+/* An interpolated 16-bit LNS value to eight bits through IEEE half's exponent and mantissa. This is Storybook's
+   lns_to_u8 (half -> float -> [0,1] -> round(c * 255)); multiplying by 0.5 reconstructs the binary half exactly,
+   and the final single-precision multiply rounds as the reference does (integer rounding differed by one level at
+   a half-way texel of the hdrfirst regression block). */
+uint LnsToU8(uint c) {
+    const uint E = (c >> 11u) & 0x1Fu, m = c & 0x7FFu;
+    const uint mt = m < 512u ? 3u * m : m < 1536u ? 4u * m - 512u : 5u * m - 2048u;
+    uint h = (E << 10u) + (mt >> 3u);
+    if (h > 0x7BFFu) h = 0x7BFFu;
+    const uint e = h >> 10u, mant = h & 0x3FFu;
+    if (e >= 15u) return 255u; /* the half is at least 1.0 */
+    float f = float(e == 0u ? mant : 1024u + mant);
+    const int sh = e == 0u ? 24 : 25 - int(e);
+    for (int k = 0; k < sh; k++) f *= 0.5;
+    return uint(f * 255.0 + 0.5);
+}
+uint HdrChannel(uint e0, uint e1, uint w, uint hdr) {
+    const uint w0 = hdr != 0u ? e0 << 4u : (e0 << 8u) | e0;
+    const uint w1 = hdr != 0u ? e1 << 4u : (e1 << 8u) | e1;
+    const uint v = (w0 * (64u - w) + w1 * w + 32u) >> 6u;
+    return hdr != 0u ? LnsToU8(v) : (v * 255u + 32768u) >> 16u;
+}
+
+/* a block of one color (a void extent, or the transparent error color): one partition whose endpoints are both the color, which
    interpolates to itself whatever the weights read */
 void SetSolid(uint rgba) {
     const uint slot = ASTC_SLOT;
@@ -446,28 +656,22 @@ void DecodeBlock() {
         ColorParams(kind, b);
         DecodeSequence(kind, b, n);
     }
+    uint store_hdr_flags = 0u;
     {
         const uint c0 = Bits(cems, 0u, 4u), c1 = Bits(cems, 4u, 4u), c2 = Bits(cems, 8u, 4u), c3 = Bits(cems, 12u, 4u);
         const uint o1 = ((c0 >> 2u) + 1u) * 2u, o2 = o1 + ((c1 >> 2u) + 1u) * 2u, o3 = o2 + ((c2 >> 2u) + 1u) * 2u;
         const uint slot = ASTC_SLOT;
-        uvec2 E = ComputeEndpoints(c0, 0u);
-        TILE(F_E0, slot) = E.x;
-        TILE(F_E1, slot) = E.y;
+        uint hdr_flags = StoreEndpoints(c0, 0u, 0u, slot);
         if (np > 1u) {
-            E = ComputeEndpoints(c1, o1);
-            TILE(F_E0 + 1u, slot) = E.x;
-            TILE(F_E1 + 1u, slot) = E.y;
+            hdr_flags |= StoreEndpoints(c1, o1, 1u, slot) << 2u;
         }
         if (np > 2u) {
-            E = ComputeEndpoints(c2, o2);
-            TILE(F_E0 + 2u, slot) = E.x;
-            TILE(F_E1 + 2u, slot) = E.y;
+            hdr_flags |= StoreEndpoints(c2, o2, 2u, slot) << 4u;
         }
         if (np > 3u) {
-            E = ComputeEndpoints(c3, o3);
-            TILE(F_E0 + 3u, slot) = E.x;
-            TILE(F_E1 + 3u, slot) = E.y;
+            hdr_flags |= StoreEndpoints(c3, o3, 3u, slot) << 6u;
         }
+        store_hdr_flags = hdr_flags;
     }
 
     /* the weights are stored from the top of the block down, bit-reversed; bits above them read as zero */
@@ -500,7 +704,7 @@ void DecodeBlock() {
         row_ab = Bits(rnum, 14u, 6u) | (Bits(rnum, 10u, 6u) << 16u);
         row_cd = (Bits(rnum, 6u, 6u) | (Bits(rnum, 2u, 6u) << 16u)) & cd_mask;
     }
-    TILE(F_INFO, slot) = N | (M << 4u) | ((dual_plane ? 1u : 0u) << 8u) | (plane_c << 9u);
+    TILE(F_INFO, slot) = N | (M << 4u) | ((dual_plane ? 1u : 0u) << 8u) | (plane_c << 9u) | (store_hdr_flags << 16u);
     TILE(F_STEP_AB, slot) = step_ab;
     TILE(F_RSTEP_AB, slot) = rowstep_ab;
     TILE(F_ROW_AB, slot) = row_ab;
@@ -515,6 +719,21 @@ uint SlotPartition(uint slot, uint i, uint j) {
     const uint pcd = TILE(F_ROW_CD, slot) + TILE(F_RSTEP_CD, slot) * j + TILE(F_STEP_CD, slot) * i;
     const uint a = pab & 0x3Fu, b = (pab >> 16u) & 0x3Fu, c = pcd & 0x3Fu, d = (pcd >> 16u) & 0x3Fu;
     return a >= b && a >= c && a >= d ? 0u : b >= c && b >= d ? 1u : c >= d ? 2u : 3u;
+}
+
+/* One texel of a partition decoded from HDR endpoint modes. The primary infill weight w is used by every channel
+   except the second plane's channel pc, which uses ws. RGB and, for the HDR modes that say so, A interpolate in the
+   logarithmic domain and become eight bits through LnsToU8; an LDR alpha (mode 14) uses the ordinary UNORM path. */
+uint SlotHdrTexel(uint slot, uint p, uint w, uint ws, uint dual, uint pc, uint face) {
+    const uint rg0 = TILE(F_HR0 + p, slot), ba0 = TILE(F_HB0 + p, slot);
+    const uint rg1 = TILE(F_HR1 + p, slot), ba1 = TILE(F_HB1 + p, slot);
+    const uint r = HdrChannel(rg0 & 0xFFFu, rg1 & 0xFFFu, dual != 0u && pc == 0u ? ws : w, face & 1u);
+    const uint g = HdrChannel((rg0 >> 16u) & 0xFFFu, (rg1 >> 16u) & 0xFFFu, dual != 0u && pc == 1u ? ws : w,
+                              face & 1u);
+    const uint b = HdrChannel(ba0 & 0xFFFu, ba1 & 0xFFFu, dual != 0u && pc == 2u ? ws : w, face & 1u);
+    const uint a = HdrChannel((ba0 >> 16u) & 0xFFFu, (ba1 >> 16u) & 0xFFFu, dual != 0u && pc == 3u ? ws : w,
+                              face & 2u);
+    return PackRGBA(r, g, b, a);
 }
 
 /* The texel at (i, j) of the block in slot, as a packed RGBA8 word, with the weight grid infill's steps from texel to
@@ -542,6 +761,8 @@ uint SlotTexel(uint slot, uint i, uint j, uint Ds, uint Dt) {
     /* the second plane's weight: the odd bytes, garbage with one plane, where it is multiplied by 0 */
     const uint ws = (Bits(qa, 8u, 8u) * w00 + (qa >> 24u) * w01 + Bits(qb, 8u, 8u) * w10 + (qb >> 24u) * w11 + 8u) >>
                     4u;
+    const uint hdr = Bits(info, 16u + p * 2u, 2u);
+    if (hdr != 0u) return SlotHdrTexel(slot, p, w, ws, dual, pc, hdr);
 
     /* Interpolation, two channels a word: R and B (even) and G and A (odd) in 16 bit lanes, each lane
        e0 * 64 + 32 + (e1 - e0) * w = e0 * (64 - w) + e1 * w + 32 in [32, 16352], so the lanes never carry into

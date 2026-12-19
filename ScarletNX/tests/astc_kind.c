@@ -112,7 +112,7 @@ static void check_block(const u8 b[16], u32 bw, u32 bh, int srgb) {
     u8 px[144 * 4];
     astc_decode_image(b, bw, bh, bw, bh, px, srgb);
     const u32 kind = snx_astc_block_kind(b, bw, bh, srgb), n = bw * bh;
-    u32 grey = 1, opaque = 1, error = 1, off_grey = 0;
+    u32 grey = 1, opaque = 1, off_grey = 0;
     for (u32 i = 0; i < n; i++) {
         const u8* t = px + i * 4;
         const u32 hi = t[0] > t[1] ? (t[0] > t[2] ? t[0] : t[2]) : t[1] > t[2] ? t[1] : t[2];
@@ -122,13 +122,11 @@ static void check_block(const u8 b[16], u32 bw, u32 bh, int srgb) {
            (SNX_ASTC_GREY_SPREAD), and each channel rounds on its own */
         grey &= hi - lo <= 2;
         opaque &= px[i * 4 + 3] == 255;
-        error &= px[i * 4] == 255 && px[i * 4 + 1] == 0 && px[i * 4 + 2] == 255 && px[i * 4 + 3] == 255;
     }
     const char* wrong = NULL;
     /* OTHER promises nothing: the kinds below it hold only for blocks BCn is chosen for */
     if (!(kind & (SNX_ASTC_CHROMA | SNX_ASTC_OTHER)) && !grey) wrong = "no colour, and a texel is not grey";
     if (!(kind & (SNX_ASTC_ALPHA | SNX_ASTC_OTHER)) && !opaque) wrong = "no alpha, and a texel is not opaque";
-    if (!(kind & SNX_ASTC_OTHER) && error) wrong = "not the error colour, and every texel is it";
     /* a 4x4 block that takes two ASTC blocks or more takes two lines or more of colour */
     if ((bw % 4 || bh % 4) && (kind & SNX_ASTC_CHROMA) && !(kind & SNX_ASTC_LINES))
         wrong = "colour at a footprint whose 4x4 blocks take several ASTC blocks, on one line";

@@ -5,7 +5,6 @@ import {
   useRef,
   useState,
   type ComponentProps,
-  type CSSProperties,
   type ReactNode,
 } from "react";
 import {
@@ -36,12 +35,11 @@ interface MenuEntry {
 
 const MENU: MenuEntry[] = [
   { id: "continue", no: "01", icon: "play" },
-  { id: "prepare", no: "02", icon: "quill" },
-  { id: "saves", no: "03", icon: "bookmark" },
-  { id: "settings", no: "04", icon: "settings" },
-  { id: "mods", no: "05", icon: "leaf" },
-  { id: "about", no: "06", icon: "about" },
-  { id: "exit", no: "07", icon: "close" },
+  { id: "saves", no: "02", icon: "bookmark" },
+  { id: "settings", no: "03", icon: "settings" },
+  { id: "mods", no: "04", icon: "leaf" },
+  { id: "about", no: "05", icon: "about" },
+  { id: "exit", no: "06", icon: "close" },
 ];
 
 export function BookmarkMenu() {
@@ -62,10 +60,6 @@ export function BookmarkMenu() {
     switch (id) {
       case "continue":
         void useLauncherStore.getState().startGame();
-        break;
-      case "prepare":
-        setPage("prepare");
-        void useLauncherStore.getState().refreshPrepareStatus();
         break;
       case "saves":
         setPage("saves");
@@ -176,7 +170,7 @@ export function BookmarkMenu() {
                 <i className={`fresh-dot ${launchState === "running" ? "is-running" : ""}`} />
                 ScarletNX {launchState === "running" ? "running" : "ready"}
               </span>
-              <span>v0.6.1 · ScarletFolio</span>
+              <span>v0.7.0 · ScarletFolio</span>
             </footer>
           </motion.div>
         ) : (
@@ -189,7 +183,6 @@ export function BookmarkMenu() {
             transition={{ duration: reduceMotion ? 0 : 0.28, ease: [0.22, 1, 0.36, 1] }}
           >
             <SubPageHeader page={page} />
-            {page === "prepare" && <PreparePage reduceMotion={reduceMotion} />}
             {page === "saves" && <SavesPage reduceMotion={reduceMotion} />}
             {page === "settings" && <SettingsPage reduceMotion={reduceMotion} />}
             {page === "mods" && <ModsPage reduceMotion={reduceMotion} />}
@@ -204,7 +197,7 @@ function SubPageHeader({ page }: { page: string }) {
   const setPage = useLauncherStore((s) => s.setPage);
   const setActiveMenu = useLauncherStore((s) => s.setActiveMenu);
   const copy = useCopy();
-  const localized = page === "saves" || page === "settings" || page === "prepare" || page === "mods"
+  const localized = page === "saves" || page === "settings" || page === "mods"
     ? copy.subpages[page]
     : copy.subpages.about;
 
@@ -225,166 +218,6 @@ function SubPageHeader({ page }: { page: string }) {
         <h2>{localized.title}</h2>
       </div>
     </header>
-  );
-}
-
-function formatMegabytes(bytes: number): string {
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-}
-
-function PreparePage({ reduceMotion }: { reduceMotion: boolean }) {
-  const text = useCopy().prepare;
-  const status = useLauncherStore((s) => s.prepareStatus);
-  const busy = useLauncherStore((s) => s.prepareBusy);
-  const gameRunning = useLauncherStore((s) => Boolean(s.status?.gameRunning) || s.launchState === "running");
-  const refresh = useLauncherStore((s) => s.refreshPrepareStatus);
-  const startPrepare = useLauncherStore((s) => s.startPrepare);
-  const cancelPrepare = useLauncherStore((s) => s.cancelPrepare);
-  const setNotice = useLauncherStore((s) => s.setNotice);
-  const wasRunning = useRef(false);
-  const [openingCache, setOpeningCache] = useState(false);
-
-  useEffect(() => {
-    void refresh();
-    const timer = window.setInterval(() => void refresh(), status?.running || busy ? 250 : 1400);
-    return () => window.clearInterval(timer);
-  }, [busy, refresh, status?.running]);
-
-  useEffect(() => {
-    if (wasRunning.current && !status?.running && status?.done) setNotice(null);
-    wasRunning.current = Boolean(status?.running);
-  }, [setNotice, status?.done, status?.running]);
-
-  const phase = status?.phase ?? "idle";
-  const percent = Math.max(0, Math.min(100, status?.percent ?? 0));
-  const running = Boolean(status?.running || busy);
-  const ready = Boolean(status?.done);
-  const activeStep =
-    phase === "starting" || phase === "reading"
-      ? 0
-      : phase === "translating"
-        ? 1
-        : phase === "compiling"
-          ? 2
-          : phase === "recording"
-            ? 3
-            : ready
-              ? 4
-              : -1;
-  const ringStyle = { "--ink-progress": `${percent * 3.6}deg` } as CSSProperties;
-
-  const openCache = async () => {
-    if (!status?.cacheDir) return;
-    setOpeningCache(true);
-    try {
-      await openPath(status.cacheDir);
-    } finally {
-      setOpeningCache(false);
-    }
-  };
-
-  return (
-    <div className="prepare-layout">
-      <p className="soft-note prepare-note">
-        <Icon name="quill" size={15} />
-        <span>{text.note}</span>
-      </p>
-
-      <motion.section
-        className={`prepare-card ${running ? "is-running" : ""} ${ready ? "is-ready" : ""}`}
-        initial={reduceMotion ? false : { opacity: 0, y: 8 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: reduceMotion ? 0 : 0.24 }}
-      >
-        <div className="prepare-ring" style={ringStyle} aria-label={text.progressAria(percent)}>
-          <div className="prepare-ring__inner">
-            <b>{percent}%</b>
-            <span>{ready ? text.ringReady : running ? text.ringRunning : text.ringIdle}</span>
-          </div>
-          <i className="prepare-ring__leaf prepare-ring__leaf--one" />
-          <i className="prepare-ring__leaf prepare-ring__leaf--two" />
-        </div>
-
-        <div className="prepare-card__copy">
-          <span>Shader atelier · main</span>
-          <h3>{text.phases[phase as keyof typeof text.phases] ?? text.phases.fallback}</h3>
-          <p>
-            {ready
-              ? text.readySummary(status?.pipelinesMade ?? 0, status?.elapsedMs ?? 0)
-              : running
-                ? text.runningSummary(status?.pipelinesMade ?? 0, status?.pipelinesTotal ?? 0)
-                : text.idleSummary}
-          </p>
-          <div className="prepare-meter" aria-hidden="true">
-            <motion.span
-              initial={false}
-              animate={{ width: `${percent}%` }}
-              transition={reduceMotion ? { duration: 0 } : { type: "spring", stiffness: 170, damping: 26 }}
-            />
-          </div>
-        </div>
-      </motion.section>
-
-      <div className="prepare-steps" aria-label={text.stagesAria}>
-        {text.steps.map((step, index) => {
-          const done = ready || index < activeStep;
-          const active = !ready && index === activeStep && (running || phase === "interrupted");
-          return (
-            <div key={step.label} className={`prepare-step ${done ? "is-done" : ""} ${active ? "is-active" : ""}`}>
-              <span className="prepare-step__seed">{done ? "✓" : index + 1}</span>
-              <b>{step.label}</b>
-              <small>{step.sub}</small>
-            </div>
-          );
-        })}
-      </div>
-
-      <div className="prepare-stats">
-        <div>
-          <span>{text.stats.shaders}</span>
-          <b>{status?.shaders ?? 0}</b>
-          <small>{text.stats.shadersSub}</small>
-        </div>
-        <div>
-          <span>{text.stats.pipelines}</span>
-          <b>
-            {status?.pipelinesMade ?? 0}
-            <em> / {status?.pipelinesTotal ?? 0}</em>
-          </b>
-          <small>{text.stats.pipelinesSub}</small>
-        </div>
-        <div>
-          <span>{text.stats.cache}</span>
-          <b>{formatMegabytes(status?.cacheBytes ?? 0)}</b>
-          <small>{text.stats.cacheSub}</small>
-        </div>
-      </div>
-
-      {phase === "interrupted" && (
-        <p className="prepare-warning">{text.interrupted}</p>
-      )}
-
-      <div className="prepare-actions">
-        <button
-          type="button"
-          className="prepare-primary"
-          disabled={running || gameRunning}
-          onClick={() => void startPrepare()}
-        >
-          <Icon name={running ? "refresh" : "quill"} size={15} />
-          {running ? text.preparing : ready ? text.reprepare : text.start}
-        </button>
-        <button type="button" className="prepare-secondary" disabled={!status?.cacheDir || openingCache} onClick={() => void openCache()}>
-          <Icon name="folder" size={15} />
-          {text.openCache}
-        </button>
-        {running && (
-          <button type="button" className="prepare-cancel" onClick={() => void cancelPrepare()}>
-            {text.stop}
-          </button>
-        )}
-      </div>
-    </div>
   );
 }
 
@@ -511,6 +344,20 @@ const RENDER_SCALES: { value: RenderScale; label: string }[] = [
 ];
 
 const FRAME_PACING_VALUES: FramePacing[] = [0, 1, 2];
+const FRAME_RATES: { value: FrameRate; label: string }[] = [
+  { value: "30", label: "30 FPS" },
+  { value: "60", label: "60 FPS" },
+  { value: "90", label: "90 FPS" },
+  { value: "120", label: "120 FPS" },
+  { value: "144", label: "144 FPS" },
+  { value: "165", label: "165 FPS" },
+  { value: "180", label: "180 FPS" },
+  { value: "240", label: "240 FPS" },
+  { value: "360", label: "360 FPS" },
+  { value: "480", label: "480 FPS" },
+  { value: "720", label: "720 FPS" },
+  { value: "960", label: "960 FPS" },
+];
 
 function SettingsPage({ reduceMotion }: { reduceMotion: boolean }) {
   const language = useLanguage();
@@ -652,14 +499,24 @@ function SettingsPage({ reduceMotion }: { reduceMotion: boolean }) {
                 />
               </SettingRow>
               <SettingRow icon="settings" label={text.frameRate.label} hint={text.frameRate.hint}>
-                <Segmented
-                  group="frame-rate"
-                  reduceMotion={reduceMotion}
+                <CycleValue
+                  values={FRAME_RATES}
                   value={settings.frameRate}
-                  onChange={(frameRate: FrameRate) => update({ frameRate })}
+                  onChange={(frameRate) => update({ frameRate })}
+                  label={text.frameRate.label}
+                />
+              </SettingRow>
+              <SettingRow icon="settings" label={text.cutsceneFps.label} hint={text.cutsceneFps.hint}>
+                <Segmented
+                  group="cutscene-fps"
+                  reduceMotion={reduceMotion}
+                  value={settings.cutsceneFps}
+                  onChange={(cutsceneFps) => {
+                    if (cutsceneFps === "30" || cutsceneFps === "60") update({ cutsceneFps });
+                  }}
                   options={[
-                    { value: "30", label: text.frameRate.fps30 },
-                    { value: "60", label: text.frameRate.fps60 },
+                    { value: "30", label: text.cutsceneFps.original },
+                    { value: "60", label: text.cutsceneFps.boosted },
                   ]}
                 />
               </SettingRow>
@@ -668,6 +525,20 @@ function SettingsPage({ reduceMotion }: { reduceMotion: boolean }) {
                   checked={settings.asyncPipelines}
                   onChange={(asyncPipelines) => update({ asyncPipelines })}
                   label={text.asyncPipelines.label}
+                />
+              </SettingRow>
+              <SettingRow icon="quill" label={text.shaderWarmup.label} hint={text.shaderWarmup.hint}>
+                <Segmented
+                  group="shader-warmup"
+                  reduceMotion={reduceMotion}
+                  value={settings.shaderWarmup}
+                  onChange={(shaderWarmup) => {
+                    if (shaderWarmup === "once" || shaderWarmup === "always") update({ shaderWarmup });
+                  }}
+                  options={[
+                    { value: "once", label: text.shaderWarmup.once },
+                    { value: "always", label: text.shaderWarmup.always },
+                  ]}
                 />
               </SettingRow>
               <SettingRow icon="quill" label={text.astc.label} hint={text.astc.hint}>

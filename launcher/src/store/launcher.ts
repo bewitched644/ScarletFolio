@@ -3,19 +3,15 @@ import { persist } from "zustand/middleware";
 import {
   backupSave,
   cancelSetupBuild,
-  cancelShaderPrepare,
   fetchSystemLanguages,
   fetchSetupStatus,
   fetchSaves,
-  fetchPrepareStatus,
   fetchStatus,
   launchGame,
   pickSetupPath,
   startSetupBuild,
-  startShaderPrepare,
   type LaunchProfile,
   type LauncherStatus,
-  type PrepareStatus,
   type PromptLayout,
   type SaveSnapshot,
   type SetupStatus,
@@ -24,8 +20,8 @@ import { createDefaultInputProfile, normalizeInputProfile, type InputProfile } f
 import { localizeBackendText, localizeError } from "../backendText";
 import { detectSystemLanguage, getCopy, normalizeLanguage, type Language } from "../i18n";
 
-export type PageId = "menu" | "prepare" | "saves" | "settings" | "mods" | "about";
-export type MenuId = "continue" | "prepare" | "saves" | "settings" | "mods" | "about" | "exit";
+export type PageId = "menu" | "saves" | "settings" | "mods" | "about";
+export type MenuId = "continue" | "saves" | "settings" | "mods" | "about" | "exit";
 export type LaunchState = "idle" | "launching" | "running" | "error";
 
 export interface LauncherSettings extends LaunchProfile {
@@ -41,8 +37,6 @@ interface LauncherStore {
   status: LauncherStatus | null;
   saves: SaveSnapshot | null;
   launchState: LaunchState;
-  prepareStatus: PrepareStatus | null;
-  prepareBusy: boolean;
   setupStatus: SetupStatus | null;
   setupJustCompleted: boolean;
   setupBusy: boolean;
@@ -59,14 +53,11 @@ interface LauncherStore {
   dismissLanguageSuggestion: () => void;
   refreshStatus: () => Promise<void>;
   refreshSaves: () => Promise<void>;
-  refreshPrepareStatus: () => Promise<void>;
   refreshSetupStatus: () => Promise<void>;
   pickSetupSource: (kind: "game-file" | "game-folder" | "keys-file") => Promise<string>;
   startSetup: (source: string, keys: string) => Promise<void>;
   cancelSetup: () => Promise<void>;
   finishSetup: () => void;
-  startPrepare: () => Promise<void>;
-  cancelPrepare: () => Promise<void>;
   startGame: () => Promise<void>;
   makeBackup: () => Promise<void>;
   resetNoticeLater: (text: string, ms?: number) => void;
@@ -75,12 +66,14 @@ interface LauncherStore {
 const defaultSettings: LauncherSettings = {
   runtime: "main",
   asyncPipelines: true,
+  shaderWarmup: "once" as const,
   astcTextures: 1,
   displayMode: "windowed",
   windowSize: "1280x720",
   vsync: true,
   framePacing: 1,
   frameRate: "30",
+  cutsceneFps: "30",
   aspectMode: "window",
   resolution: 1,
   statsOverlay: false,
@@ -99,7 +92,7 @@ function initialLanguage(): Language {
 function initialPage(): PageId {
   if (typeof window === "undefined") return "menu";
   const requested = new URLSearchParams(window.location.search).get("page");
-  return requested === "prepare" || requested === "saves" || requested === "settings" || requested === "mods" || requested === "about"
+  return requested === "saves" || requested === "settings" || requested === "mods" || requested === "about"
     ? requested
     : "menu";
 }
@@ -108,12 +101,15 @@ function launchProfile(settings: LauncherSettings): LaunchProfile {
   return {
     runtime: settings.runtime,
     asyncPipelines: settings.asyncPipelines,
+    shaderWarmup: settings.shaderWarmup,
+    language: settings.language,
     astcTextures: settings.astcTextures,
     displayMode: settings.displayMode,
     windowSize: settings.windowSize,
     vsync: settings.vsync,
     framePacing: settings.framePacing,
     frameRate: settings.frameRate,
+    cutsceneFps: settings.cutsceneFps,
     aspectMode: settings.aspectMode,
     resolution: settings.resolution,
     statsOverlay: settings.statsOverlay,
@@ -130,8 +126,6 @@ export const useLauncherStore = create<LauncherStore>()(
       status: null,
       saves: null,
       launchState: "idle",
-      prepareStatus: null,
-      prepareBusy: false,
       setupStatus: null,
       setupJustCompleted: false,
       setupBusy: false,
@@ -205,15 +199,6 @@ export const useLauncherStore = create<LauncherStore>()(
         }
       },
 
-      refreshPrepareStatus: async () => {
-        try {
-          set({ prepareStatus: await fetchPrepareStatus() });
-        } catch (error) {
-          const language = get().settings.language;
-          set({ notice: getCopy(language).store.prepareStatusFailed(localizeError(error, language)) });
-        }
-      },
-
       refreshSetupStatus: async () => {
         try {
           const previous = get().setupStatus;
@@ -267,35 +252,6 @@ export const useLauncherStore = create<LauncherStore>()(
         void get().refreshStatus();
       },
 
-      startPrepare: async () => {
-        if (get().prepareBusy || get().prepareStatus?.running) return;
-        const language = get().settings.language;
-        set({ prepareBusy: true, notice: getCopy(language).store.startingPrepare });
-        try {
-          const message = await startShaderPrepare(launchProfile(get().settings));
-          const notice = localizeBackendText(message, language);
-          set({ prepareBusy: false, notice });
-          get().resetNoticeLater(notice, 2800);
-          await get().refreshPrepareStatus();
-        } catch (error) {
-          set({ prepareBusy: false, notice: getCopy(language).store.prepareFailed(localizeError(error, language)) });
-        }
-      },
-
-      cancelPrepare: async () => {
-        try {
-          const message = await cancelShaderPrepare();
-          const language = get().settings.language;
-          const notice = localizeBackendText(message, language);
-          set({ notice });
-          get().resetNoticeLater(notice, 2800);
-          await get().refreshPrepareStatus();
-        } catch (error) {
-          const language = get().settings.language;
-          set({ notice: getCopy(language).store.cancelPrepareFailed(localizeError(error, language)) });
-        }
-      },
-
       startGame: async () => {
         if (get().launchState === "launching") return;
         const language = get().settings.language;
@@ -336,7 +292,7 @@ export const useLauncherStore = create<LauncherStore>()(
     }),
     {
       name: "scarlet-origins-launcher",
-      version: 9,
+      version: 11,
       partialize: (state) => ({ settings: state.settings }),
       migrate: (persistedState, version) => {
         const saved = persistedState as { settings?: Partial<LauncherSettings> };
@@ -348,6 +304,7 @@ export const useLauncherStore = create<LauncherStore>()(
               version < 2 && saved.settings?.astcTextures === 0
                 ? 1
                 : (saved.settings?.astcTextures ?? defaultSettings.astcTextures),
+            shaderWarmup: saved.settings?.shaderWarmup === "always" ? "always" : "once",
             inputProfile: normalizeInputProfile(saved.settings?.inputProfile as InputProfile | undefined),
             language:
               saved.settings?.language === undefined
